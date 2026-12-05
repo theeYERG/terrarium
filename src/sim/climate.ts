@@ -419,38 +419,56 @@ export class Climate {
     }
   }
 
-  /** a lightning strike: the tallest of a few trees, or high ground */
-  strike(): void {
+  /**
+   * A lightning strike: the tallest of a few trees, or high ground. The Lightning power aims it at
+   * (tx, tz): a tree right there takes the hit, otherwise the ground (or the lake) under the cursor.
+   */
+  strike(tx = -1, tz = -1): void {
     const w = this.w, r = w.rng;
     let x = -1, y = -1, z = -1;
     const list = this.trees.list;
-    if (list.length && r.next() < 0.45) {
-      let best = -1, tree = -1;
+    let tree = -1;
+    if (tx >= 0) {
+      let best = 2.5 * 2.5;
+      for (let j = 0; j < list.length; j++) {
+        const t = list[j];
+        const d = (t.x - tx) ** 2 + (t.z - tz) ** 2;
+        if ((t.state === TREE_STANDING || t.state === TREE_BURNING) && d < best) { best = d; tree = j; }
+      }
+    } else if (list.length && r.next() < 0.45) {
+      let best = -1;
       for (let k = 0; k < 4; k++) {
         const j = r.int(list.length);
         const t = list[j];
         if ((t.state === TREE_STANDING || t.state === TREE_BURNING) && t.y + t.h > best) { best = t.y + t.h; tree = j; }
       }
-      if (tree >= 0) {
-        const t = list[tree];
-        x = t.x; y = t.y + t.h; z = t.z;
-        if (!t.onFire) {
-          t.onFire = true;
-          if (t.state === TREE_STANDING) t.state = TREE_BURNING;
-          w.event({ t: 'ignite', x, y: t.y + t.h * 0.6, z });
-        }
+    }
+    if (tree >= 0) {
+      const t = list[tree];
+      x = t.x; y = t.y + t.h; z = t.z;
+      if (!t.onFire) {
+        t.onFire = true;
+        if (t.state === TREE_STANDING) t.state = TREE_BURNING;
+        w.event({ t: 'ignite', x, y: t.y + t.h * 0.6, z });
       }
     }
     if (y < 0) {
-      // high ground draws the strike: the highest of three spots
-      for (let k = 0; k < 3; k++) {
-        const a = r.next() * Math.PI * 2, d = Math.sqrt(r.next()) * (R - 6);
-        const xi = Math.floor(CX + Math.cos(a) * d), zi = Math.floor(CZ + Math.sin(a) * d);
-        const i = this.top(xi, zi);
-        if (i >= 0 && (i >> 14) + 1 > y) { y = (i >> 14) + 1; x = xi + 0.5; z = zi + 0.5; }
+      if (tx >= 0) {
+        const xi = Math.floor(tx), zi = Math.floor(tz);
+        const i = xi >= 0 && zi >= 0 && xi < SX && zi < SZ ? this.top(xi, zi) : -1;
+        if (i >= 0) { y = (i >> 14) + 1; x = xi + 0.5; z = zi + 0.5; }
+      } else {
+        // high ground draws the strike: the highest of three spots
+        for (let k = 0; k < 3; k++) {
+          const a = r.next() * Math.PI * 2, d = Math.sqrt(r.next()) * (R - 6);
+          const xi = Math.floor(CX + Math.cos(a) * d), zi = Math.floor(CZ + Math.sin(a) * d);
+          const i = this.top(xi, zi);
+          if (i >= 0 && (i >> 14) + 1 > y) { y = (i >> 14) + 1; x = xi + 0.5; z = zi + 0.5; }
+        }
       }
       if (y < 0) return;
       const xi = Math.floor(x), zi = Math.floor(z), yi = y - 1;
+      let glass = false;
       for (let dy = -2; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
         const xx = xi + dx, yy = yi + dy, zz = zi + dz;
         if (xx < 0 || zz < 0 || yy < 0 || xx >= SX || zz >= SZ || yy >= SY) continue;
@@ -459,6 +477,7 @@ export class Climate {
         if (m === M.SAND && dy <= 0 && Math.abs(dx) + Math.abs(dz) <= 1) {
           // a fulgurite: lightning fuses sand into glass
           w.set(i, M.GLASS, 900, 0, 0, w.fill[i]);
+          glass = true;
         } else if (m === M.AIR) {
           w.temp[i] = Math.max(w.temp[i], 900);
           w.markHot(i);
@@ -466,8 +485,12 @@ export class Climate {
           w.temp[i] = Math.max(w.temp[i], 650);
           w.markHot(i);
           w.keepAwake(i);
+        } else if (dy === 0 && dx === 0 && dz === 0) {
+          // a bolt into a lake: a burst of steam
+          for (let k = 0; k < 6; k++) this.gas.spawn(GAS_STEAM, x + (r.next() - 0.5) * 2, y + 0.3, z + (r.next() - 0.5) * 2, 0, 2.5, 0);
         }
       }
+      if (glass) w.event({ t: 'disc', x, y, z, d: 'fulgurite' });
     }
     for (let k = 0; k < 8; k++) this.gas.spawn(GAS_SPARK, x, y + 0.5, z, (r.next() - 0.5) * 9, 3 + r.next() * 5, (r.next() - 0.5) * 9);
     w.event({ t: 'thunder', x, y, z });

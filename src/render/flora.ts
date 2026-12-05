@@ -316,6 +316,7 @@ export class TreeRenderer {
         t.growth = data[o + 10];
       }
       t.growthWant = data[o + 10];
+      t.base.set(data[o + 4], data[o + 5], data[o + 6]);
       t.state = data[o + 1];
       t.burn = data[o + 2];
       t.onFire = data[o + 3] > 0.5;
@@ -358,6 +359,8 @@ export class TreeRenderer {
           t.group.quaternion.copy(pose.q);
         }
       } else {
+        // sculpting moves the ground: a tree rides up or down with it
+        t.group.position.lerp(t.base, Math.min(1, dt * 8));
         // a gentle sway from the wind, stronger at the top
         // (cacti are stiff, bare branches barely move, palm fronds swing the most)
         const amp = t.kind === CACTUS ? 0 : t.kind === DEAD ? 0.35 : t.kind === PALM ? 1.5 : 1;
@@ -402,6 +405,8 @@ const ROCK_COLORS = [0x9aa0a6, 0x8a8f96, 0xb4aa98, 0xd6b07a, 0x4b4744, 0xf2907f,
 const TUFT_COLORS = [0x86c95c, 0x74b84f, 0x96d468, 0xcdb46c, 0xb89c58, 0x3e9e44];
 const FLOWER_COLORS = [0xf7e36a, 0xf08ab0, 0xffffff, 0xa98af0, 0xff8a4c, 0x6fcdf0];
 const BUSH_COLORS = [0x5fa84c, 0x6fb757, 0xa39c5c, 0x3a8f3e, 0xe9f1f5];
+/** the most decorations of one kind drawn at once */
+const DECOR_CAP = 1600;
 /** dry tufts grow on sand, dirt, ash and sandstone too */
 const DRY_GROUND = new Set<number>([M.GRASS, M.DIRT, M.SAND, M.ASH, M.SANDSTONE]);
 
@@ -413,6 +418,8 @@ export class DecorRenderer {
   /** how the ground looked when the decoration first appeared: fill under it, fill over it (-1 = not seen yet) */
   private baseFill = new Int16Array(0);
   private baseAbove = new Int16Array(0);
+  /** new decorations wait a moment before their ground is checked (it may still be on its way) */
+  private wait = new Float32Array(0);
   private dummy = new THREE.Object3D();
   private checkT = 0;
   private dirty = true;
@@ -454,7 +461,7 @@ export class DecorRenderer {
     jitter(bush, 0.15, rnd);
     bush = paint(bush, new THREE.Color(0xffffff), 0.22, rnd);
     for (const g of [rock, tuft, flower, bush]) {
-      const im = new THREE.InstancedMesh(g, mat, 800);
+      const im = new THREE.InstancedMesh(g, mat, DECOR_CAP);
       im.castShadow = true;
       im.receiveShadow = true;
       im.count = 0;
@@ -478,6 +485,27 @@ export class DecorRenderer {
     this.alive = new Uint8Array(specs.length).fill(1);
     this.baseFill = new Int16Array(specs.length).fill(-1);
     this.baseAbove = new Int16Array(specs.length).fill(-1);
+    this.wait = new Float32Array(specs.length);
+    this.dirty = true;
+  }
+
+  /** decorations that came up later (flowers from the Grow power): they sprout up out of the ground */
+  add(specs: DecorSpec[]) {
+    const keep: number[] = [];
+    for (let k = 0; k < this.specs.length; k++) if (this.alive[k] || this.scale[k] > 0) keep.push(k);
+    const n = keep.length + specs.length;
+    const list: DecorSpec[] = [];
+    const scale = new Float32Array(n), alive = new Uint8Array(n), baseFill = new Int16Array(n), baseAbove = new Int16Array(n), wait = new Float32Array(n);
+    keep.forEach((k, j) => {
+      list.push(this.specs[k]);
+      scale[j] = this.scale[k]; alive[j] = this.alive[k]; baseFill[j] = this.baseFill[k]; baseAbove[j] = this.baseAbove[k]; wait[j] = this.wait[k];
+    });
+    for (let j = keep.length; j < n; j++) {
+      list.push(specs[j - keep.length]);
+      alive[j] = 1; baseFill[j] = -1; baseAbove[j] = -1; wait[j] = 1.2;
+    }
+    this.specs = list;
+    this.scale = scale; this.alive = alive; this.baseFill = baseFill; this.baseAbove = baseAbove; this.wait = wait;
     this.dirty = true;
   }
 
@@ -498,6 +526,7 @@ export class DecorRenderer {
       const t = this.terrain;
       for (let k = 0; k < this.specs.length; k++) {
         if (!this.alive[k]) continue;
+        if (this.wait[k] > 0) { this.wait[k] -= 0.4; continue; }
         const s = this.specs[k];
         const gx = s.cell & 127, gz = (s.cell >> 7) & 127, gy = s.cell >> 14;
         const ground = t.matAt(gx, gy, gz);
@@ -521,6 +550,9 @@ export class DecorRenderer {
       if (!this.alive[k] && this.scale[k] > 0) {
         this.scale[k] = Math.max(0, this.scale[k] - dt * 3);
         animating = true;
+      } else if (this.alive[k] && this.scale[k] < 1) {
+        this.scale[k] = Math.min(1, this.scale[k] + dt * 1.6);
+        animating = true;
       }
     }
     if (!this.dirty && !animating) return;
@@ -537,6 +569,7 @@ export class DecorRenderer {
       this.dummy.scale.setScalar(s.s * e);
       this.dummy.updateMatrix();
       const im = this.meshes[s.k];
+      if (counts[s.k] >= DECOR_CAP) continue;
       const n = counts[s.k]++;
       im.setMatrixAt(n, this.dummy.matrix);
       if (s.k === 0) c.set(ROCK_COLORS[s.v % ROCK_COLORS.length]);

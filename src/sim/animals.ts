@@ -225,6 +225,40 @@ export class Animals {
     for (const a of this.list) if (Math.hypot(a.x - x, a.z - z) < r) this.scare(a, x, z);
   }
 
+  /** a tornado: animals near the funnel are lifted and carried round it. True if it picked up a sheep. */
+  swirl(x: number, y: number, z: number, r: number, s: number, dt: number, fvx = 0, fvz = 0): boolean {
+    const rng = this.w.rng;
+    let sheep = false;
+    for (const a of this.list) {
+      if (a.kind === A_FISH) continue;
+      const dx = a.x - x, dz = a.z - z, d = Math.hypot(dx, dz) || 0.01;
+      if (d > r) continue;
+      const tx = -dz / d, tz = dx / d;
+      if (!a.air) {
+        if (rng.next() < s * 0.08) {
+          this.fling(a, tx * 6 - dx / d, 7 + rng.next() * 4, tz * 6 - dz / d);
+          if (a.kind === A_SHEEP) sheep = true;
+        }
+        continue;
+      }
+      // carried round and up while it's in the funnel (it falls again once it's thrown clear)
+      a.vy += (a.y - y < 14 ? 30 : 18) * s * dt;
+      const k = Math.min(1, dt * 2) * s;
+      a.vx += (tx * 10 + fvx - a.vx) * k - (dx / d) * 4 * dt * s;
+      a.vz += (tz * 10 + fvz - a.vz) * k - (dz / d) * 4 * dt * s;
+    }
+    return sheep;
+  }
+
+  /** sculpting raised the ground: animals standing on it ride up with it */
+  reground(x: number, z: number, r: number) {
+    for (const a of this.list) {
+      if (a.air || a.kind === A_FISH || Math.hypot(a.x - x, a.z - z) > r) continue;
+      const p = this.look(a.x, a.z, a.y + 2.5);
+      if (p.ground > a.y && p.ground < a.y + 2.5) a.y = p.ground;
+    }
+  }
+
   /** the eraser takes animals away too */
   removeNear(x: number, y: number, z: number, r: number) {
     for (let k = this.list.length - 1; k >= 0; k--) {

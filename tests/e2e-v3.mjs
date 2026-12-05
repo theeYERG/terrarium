@@ -1,5 +1,5 @@
 // v3 feature checks in a real browser: new materials (fireworks, thermite, liquid nitrogen,
-// crystal), with screenshots into tests/out/. Usage: node tests/e2e-v3.mjs [url]
+// crystal), biomes, weather, life, animals and the god powers, with screenshots into tests/out/. Usage: node tests/e2e-v3.mjs [url]
 // Needs `npm run dev -- --port 5179` running and Google Chrome installed.
 
 import { mkdirSync } from 'node:fs';
@@ -351,6 +351,119 @@ if (want('animals')) {
   }
   ok('every island has its own animals', !found.some((f) => f.includes('none')), found.join(', '));
   ok('no page errors with the animals about', errs.length === 0, errs.slice(0, 3).join(' | ') || 'none');
+}
+
+// ── god powers: each one in the real game ──
+if (want('powers')) {
+  const { page, ctx, errors } = await open(undefined, '?seed=20261125&biome=meadow');
+  const wait = (ms) => page.waitForTimeout(ms);
+  const use = (tool, at, r = 2.5) => page.evaluate(([tool, [x, y, z], r]) => window.__terrarium.apply({ tool, mat: 0, x, y, z, nx: 0, ny: 1, nz: 0, r }), [tool, at, r]);
+  const kinds = () => page.evaluate(() => window.__terrarium.powers.map((p) => p.kind));
+  await page.evaluate(() => { const T = window.__terrarium; T.sky.running = false; T.sky.time = 0.36; });
+  const fpsLog = [];
+  const sample = async () => fpsLog.push(Math.round(await page.evaluate(() => window.__fps)));
+
+  // the powers bar: a power's key picks it and opens the bar
+  await page.mouse.move(720, 450);
+  await page.keyboard.press('y');
+  await wait(300);
+  const bar = await page.evaluate(() => ({
+    tool: window.__terrarium.state.tool,
+    open: !document.getElementById('powerbar').classList.contains('hidden'),
+    buttons: document.querySelectorAll('#powerbar button').length,
+    lit: document.querySelector('#toolbar .powers-btn').classList.contains('active'),
+  }));
+  await page.screenshot({ path: 'tests/out/v3-powers-bar.png' });
+  ok('a power key picks the power and opens the god powers bar', bar.tool === 'tornado' && bar.open && bar.buttons === 8 && bar.lit, JSON.stringify(bar));
+
+  // sculpt a hill, then grow a meadow of flowers on it
+  const spot = await page.evaluate(() => H.flat(0));
+  const decor0 = await page.evaluate(() => window.__terrarium.decorAlive[0]);
+  await page.evaluate(([x, y, z]) => { for (let k = 0; k < 45; k++) setTimeout(() => window.__terrarium.apply({ tool: 'sculpt', mat: 0, x, y, z, nx: 0, ny: 1, nz: 0, r: 3.5 }), k * 33); }, spot);
+  await wait(2200);
+  const hill = await page.evaluate(([x, , z]) => H.top(x, z), spot);
+  await page.evaluate(([x, y, z]) => { for (let k = 0; k < 40; k++) setTimeout(() => window.__terrarium.apply({ tool: 'grow', mat: 0, x, y, z, nx: 0, ny: 1, nz: 0, r: 4.5 }), k * 80); }, [spot[0], hill, spot[2]]);
+  await wait(4000);
+  await page.evaluate(([x, y, z]) => H.look(x, y, z, 24, 0.8, 0.45), [spot[0], hill, spot[2]]);
+  await wait(1500);
+  const decor1 = await page.evaluate(() => window.__terrarium.decorAlive[0]);
+  await page.screenshot({ path: 'tests/out/v3-powers-sculpt-grow.png' });
+  ok('Sculpt raises a hill and Grow covers it in flowers', hill - spot[1] >= 2 && decor1 > decor0 + 3, `the ground rose ${hill - spot[1]} blocks, ${decor1 - decor0} more flowers and tufts`);
+
+  // drop in an animal
+  const animals = () => page.evaluate(() => window.__terrarium.animals.reduce((a, b) => a + b, 0));
+  const a0 = await animals();
+  await use('spawn', await page.evaluate(() => H.flat(3)), 1);
+  await wait(1500);
+  const a1 = await animals();
+  ok('Spawn drops in an animal', a1 === a0 + 1, `${a0} -> ${a1} animals`);
+
+  // lightning where you click
+  const bolt = await page.evaluate(() => H.flat(5));
+  await page.evaluate(([x, y, z]) => H.look(x, y + 6, z, 45, 0.6, 0.3), bolt);
+  await wait(600);
+  const th0 = await page.evaluate(() => window.__terrarium.eventCounts.thunder ?? 0);
+  await use('lightning', bolt, 1);
+  await wait(90);
+  await page.screenshot({ path: 'tests/out/v3-powers-lightning.png' });
+  await wait(600);
+  const th1 = await page.evaluate(() => window.__terrarium.eventCounts.thunder ?? 0);
+  ok('Lightning strikes where you click', th1 === th0 + 1, `${th1 - th0} thunderclap`);
+
+  // a meteor: in flight, then the impact
+  const target = await page.evaluate(() => H.flat(8));
+  await page.evaluate(([x, y, z]) => H.look(x, y + 12, z, 95, 0.5, 0.45), target);
+  await wait(500);
+  const boom0 = await page.evaluate(() => window.__terrarium.eventCounts.boom ?? 0);
+  await use('meteor', target, 3);
+  await wait(1400);
+  const flying = (await kinds()).filter((k) => k === 0).length;
+  await page.screenshot({ path: 'tests/out/v3-powers-meteor-flight.png' });
+  await wait(1250);
+  await page.screenshot({ path: 'tests/out/v3-powers-meteor-impact.png' });
+  await wait(1800);
+  const crater = await page.evaluate(([x, , z]) => H.top(x, z), target);
+  const boom1 = await page.evaluate(() => window.__terrarium.eventCounts.boom ?? 0);
+  await page.screenshot({ path: 'tests/out/v3-powers-meteor-crater.png' });
+  ok('a meteor streaks down and blasts a crater', flying === 1 && boom1 > boom0 && crater < target[1], `${flying} in the air, ${boom1 - boom0} boom(s), the ground ${target[1]} -> ${crater}`);
+
+  // a tornado
+  const tw = await page.evaluate(() => H.flat(1));
+  await use('tornado', tw, 3);
+  await page.evaluate(([x, y, z]) => H.look(x, y + 9, z, 62, 0.4, 0.22), tw);
+  for (let k = 0; k < 4; k++) { await wait(900); await sample(); }
+  await page.screenshot({ path: 'tests/out/v3-powers-tornado.png' });
+  const twist = await page.evaluate(() => { const T = window.__terrarium; return { n: T.powers.filter((p) => p.kind === 1).length, roar: T.powerView.roar }; });
+  ok('a tornado touches down and roars', twist.n === 1 && twist.roar > 0.2, `${twist.n} twister, roar ${twist.roar.toFixed(2)}`);
+
+  // an earthquake shakes the camera
+  const q0 = await page.evaluate(() => window.__terrarium.eventCounts.quake ?? 0);
+  await use('quake', await page.evaluate(() => H.flat(6)), 3);
+  await wait(1400);
+  const shake = await page.evaluate(() => window.__terrarium.powerView.shake);
+  await page.screenshot({ path: 'tests/out/v3-powers-quake.png' });
+  const q1 = await page.evaluate(() => window.__terrarium.eventCounts.quake ?? 0);
+  ok('an earthquake rumbles and shakes the camera', q1 > q0 && shake > 0.3, `shake ${shake.toFixed(2)}`);
+
+  // a volcano: it rises, then erupts (by day, then at dusk)
+  const vo = await page.evaluate(() => H.flat(14));
+  await use('volcano', vo, 3);
+  await page.evaluate(([x, y, z]) => H.look(x, y + 8, z, 85, 2.2, 0.3), vo);
+  await wait(3000);
+  await page.screenshot({ path: 'tests/out/v3-powers-volcano-rising.png' });
+  await wait(6000);
+  await sample();
+  const cone = await page.evaluate(([x, , z]) => { let hi = 0; for (let dz = -4; dz <= 4; dz++) for (let dx = -4; dx <= 4; dx++) hi = Math.max(hi, H.top(x + dx, z + dz)); return hi; }, vo);
+  await page.screenshot({ path: 'tests/out/v3-powers-volcano.png' });
+  await page.evaluate(() => { window.__terrarium.sky.time = 0.79; });
+  await wait(2500);
+  await sample();
+  await page.screenshot({ path: 'tests/out/v3-powers-volcano-dusk.png' });
+  const lava = await page.evaluate(() => H.count(8));
+  ok('a volcano rises out of the ground and erupts lava', cone - vo[1] >= 8 && lava > 10, `the cone stands ${cone - vo[1]} blocks high, ${lava} lava cells`);
+  ok('no page errors with the powers, and the frame rate holds', errors.length === 0 && Math.min(...fpsLog) >= 25,
+    `fps ${fpsLog.join(', ')}${errors.length ? ', errors: ' + errors.slice(0, 3).join(' | ') : ''}`);
+  await ctx.close();
 }
 
 await browser.close();

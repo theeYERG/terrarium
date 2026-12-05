@@ -30,4 +30,13 @@ export const ICONS: Record<string, string> = {
   minus: svg('<path d="M6 12h12"/>'),
   plus: svg('<path d="M12 6v12M6 12h12"/>'),
   fps: svg('<path d="M4 19V5M4 19h16"/><path d="M7 15l4-5 3 3 5-6"/>'),
+  powers: svg('<path d="M11 3l1.7 4.6L17.3 9.3l-4.6 1.7L11 15.6l-1.7-4.6L4.7 9.3l4.6-1.7z"/><path d="M18 14.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/><path d="M5.5 16l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z"/>'),
+  sculpt: svg('<path d="M2 20c3-6 6-9 10-9s7 3 10 9"/><path d="M12 8V2.5M9 5.5l3-3 3 3"/>'),
+  grow: svg('<path d="M12 21v-9"/><path d="M12 12c0-4 3-7 8-7 0 5-3 7-8 7z"/><path d="M12 15c0-3-2.5-5-7-5 0 3.5 2.5 5 7 5z"/><path d="M8 21h8"/>'),
+  spawn: svg('<circle cx="6.5" cy="10" r="1.8"/><circle cx="10.5" cy="6.2" r="1.8"/><circle cx="15.5" cy="6.6" r="1.8"/><circle cx="19" cy="10.6" r="1.8"/><path d="M8.5 18c0-3.2 2.1-5.8 4.6-5.8s4.6 2.6 4.6 5.2c0 1.9-1.4 2.8-2.9 2.8-1 0-1.5-.5-2.4-.5s-1.4.5-2.4.5c-1.2 0-1.5-1-1.5-2.2z"/>'),
+  lightning: svg('<path d="M13 2L5 13.5h6L10 22l8-11.5h-6z"/>'),
+  meteor: svg('<circle cx="15.5" cy="15.5" r="4.5"/><path d="M12.3 12.3L4 4M14.2 10.6L8.5 3M10.6 14.2L3 8.5"/>'),
+  tornado: svg('<path d="M3 4h18M5 8h13M8 12h9M9 16h5M11 20h2"/>'),
+  quake: svg('<path d="M2 12h4l2-5 3 10 3-12 2.5 9 1.5-2H22"/>'),
+  volcano: svg('<path d="M2 21l6.5-10h7L22 21z"/><path d="M8.5 11l1.8 2.2 1.7-1.7 1.7 1.7 1.8-2.2"/><path d="M12 8V3M9 5.5L7.5 3M15 5.5L16.5 3"/>'),
 };

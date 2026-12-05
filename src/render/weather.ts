@@ -481,8 +481,10 @@ export class WeatherFX {
         this.live.splice(k, 1);
       }
     }
-    this.flash = flash;
-    this.light.intensity = flash * 1300;
+    // a bolt out of a clear blue sky flashes far less than one in a dark storm or at night
+    const dark = 0.12 + 0.88 * Math.max(night, Math.min(1, c.cloud * 1.2));
+    this.flash = flash * dark;
+    this.light.intensity = flash * 1300 * dark * dark;
 
     // ── aurora: always on tundra nights, on clear winter nights elsewhere ──
     const winter = smooth(0.7, 0.78, c.yearT) * (1 - smooth(0.97, 1, c.yearT));

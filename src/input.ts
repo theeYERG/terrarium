@@ -19,6 +19,13 @@ export interface ToolState {
   brush: number; // 1..9
 }
 
+/** tools that keep acting while the mouse is held, every so many seconds */
+const CONTINUOUS: Partial<Record<ToolName, number>> = { heat: 1 / 30, cool: 1 / 30, pour: 1 / 30, sculpt: 1 / 30, grow: 1 / 12 };
+/** one-shot tools: held down, they go off again after this many milliseconds */
+const REPEAT_MS: Partial<Record<ToolName, number>> = { explode: 450, spawn: 600, lightning: 500, meteor: 1100, tornado: 1500, quake: 2500, volcano: 3000 };
+/** tools that reach through water to the ground under it */
+const THROUGH_WATER = new Set<ToolName>(['dig', 'sculpt', 'volcano']);
+
 export function brushRadius(brush: number) {
   return brush - 0.5;
 }
@@ -78,6 +85,8 @@ export class ToolInput {
   hit: Hit | null = null;
   mouse = new THREE.Vector2(-10, -10);
   painting = false;
+  /** Shift is held (Sculpt lowers the ground) */
+  shift = false;
   private overCanvas = false;
   private lastApplied: Hit | null = null;
   private lastApplyTime = 0;
@@ -109,6 +118,9 @@ export class ToolInput {
     dom.addEventListener('pointerenter', () => { this.overCanvas = true; });
     dom.addEventListener('contextmenu', (e) => e.preventDefault());
     dom.style.cursor = 'crosshair';
+    window.addEventListener('keydown', (e) => { if (e.key === 'Shift') this.shift = true; });
+    window.addEventListener('keyup', (e) => { if (e.key === 'Shift') this.shift = false; });
+    window.addEventListener('blur', () => { this.shift = false; });
     dom.addEventListener('pointerdown', (e) => { if (e.button === 1 || e.button === 2) dom.style.cursor = 'grabbing'; });
     window.addEventListener('pointerup', () => { dom.style.cursor = 'crosshair'; });
     // We own the wheel: zoom, or brush size with Shift / Ctrl / Alt.
@@ -149,6 +161,7 @@ export class ToolInput {
     }
     if (e.button !== 0) return;
     this.overCanvas = true;
+    this.shift = e.shiftKey;
     if (this.state.tool === 'inspect') return;
     this.painting = true;
     this.lastApplied = null;
@@ -170,12 +183,12 @@ export class ToolInput {
     if (!this.overCanvas && !this.painting) { this.hit = null; return; }
     this.raycaster.setFromCamera(this.mouse, this.rig.camera);
     const ray = this.raycaster.ray;
-    this.hit = raycastVoxels(this.mats, this.fills, ray.origin, ray.direction, this.state.tool === 'dig');
+    this.hit = raycastVoxels(this.mats, this.fills, ray.origin, ray.direction, THROUGH_WATER.has(this.state.tool));
   }
 
   private apply(h: Hit) {
     const s = this.state;
-    this.onApply({ tool: s.tool, mat: s.mat, x: h.x, y: h.y, z: h.z, nx: h.nx, ny: h.ny, nz: h.nz, r: brushRadius(s.brush) });
+    this.onApply({ tool: s.tool, mat: s.mat, x: h.x, y: h.y, z: h.z, nx: h.nx, ny: h.ny, nz: h.nz, r: brushRadius(s.brush), alt: this.shift });
   }
 
   private applyNow(now: number) {
@@ -192,16 +205,18 @@ export class ToolInput {
     const now = performance.now();
     const tool = this.state.tool;
     const r = brushRadius(this.state.brush);
-    if (tool === 'heat' || tool === 'cool' || tool === 'pour') {
+    const every = CONTINUOUS[tool];
+    if (every) {
       this.sinceContinuous += dt;
-      if (this.sinceContinuous >= 1 / 30) {
+      if (this.sinceContinuous >= every) {
         this.sinceContinuous = 0;
         this.applyNow(now);
       }
       return;
     }
-    if (tool === 'explode') {
-      if (now - this.lastApplyTime > 450) this.applyNow(now);
+    const repeat = REPEAT_MS[tool];
+    if (repeat) {
+      if (now - this.lastApplyTime > repeat) this.applyNow(now);
       return;
     }
     // add / erase / dig: interpolate between the last stamp and the cursor

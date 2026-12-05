@@ -126,6 +126,9 @@ export function applyTool(sim: Simulator, a: ToolApply): void {
       }
       break;
     }
+    case 'sculpt': case 'grow': case 'spawn': case 'lightning': case 'meteor': case 'tornado': case 'quake': case 'volcano':
+      sim.powers.apply(a);
+      break;
     case 'inspect':
       break;
   }

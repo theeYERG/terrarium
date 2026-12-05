@@ -33,6 +33,8 @@ let stepOnce = false;
 const tools: ToolApply[] = [];
 const undo: Uint8Array[] = [];
 const MAX_UNDO = 20;
+/** the most decorations an island keeps (Grow adds flowers until it's this full) */
+const MAX_DECOR = 2600;
 const pending: ToWorker[] = [];
 
 const lavaCount = new Float32Array(CHUNKS);
@@ -152,17 +154,21 @@ function postFrame() {
   const gas = s.gas.pack();
   const trees = s.trees.pack();
   const animals = s.animals.pack();
+  const powers = s.powers.pack();
+  // flowers the Grow power made are part of the island now (they're saved with it)
+  const newDecor = s.powers.newDecor.splice(0, s.powers.newDecor.length);
+  if (newDecor.length) decor.push(...newDecor);
   const newChunks = s.physics.newChunks.splice(0, s.physics.newChunks.length);
   const { lights, fire } = lightClusters();
   const events = world.events.splice(0, world.events.length);
   post({
-    t: 'frame', tick: world.tick, bodies, drops, gas, trees, animals, newChunks, events, lights, climate: s.climate.pack(), simTime: world.time,
+    t: 'frame', tick: world.tick, bodies, drops, gas, trees, animals, powers, decor: newDecor, newChunks, events, lights, climate: s.climate.pack(), simTime: world.time,
     stats: {
       tps, tickMs: tickMsAvg, meshMs: meshMsAvg, liquidMs: liquidMsAvg, physicsMs: physMsAvg,
       awake: s.stats.awake, heated: s.stats.heated, bodies: s.physics.bodies.length, drops: s.liquids.n,
       gas: s.gas.n, fire, flow: s.liquids.activity,
     },
-  }, [bodies.buffer, drops.buffer, gas.buffer, trees.buffer, animals.buffer]);
+  }, [bodies.buffer, drops.buffer, gas.buffer, trees.buffer, animals.buffer, powers.buffer]);
 }
 
 function extras() {
@@ -262,7 +268,9 @@ function loop() {
   last = t0;
   if (ready && sim) {
     const changed = tools.length > 0;
+    sim.powers.decorRoom = MAX_DECOR - decor.length;
     while (tools.length) applyTool(sim, tools.shift()!);
+    for (const text of sim.powers.toasts.splice(0)) post({ t: 'toast', text });
     if (!paused) acc = Math.min(3, acc + (dt / 1000) * BASE_TPS * speed);
     let ticks = 0;
     while ((acc >= 1 && ticks < 3) || stepOnce) {

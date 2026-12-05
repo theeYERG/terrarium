@@ -11,6 +11,7 @@ import { Creatures } from './render/creatures.ts';
 import { BodyRenderer, DropRenderer, GasRenderer, TickClock } from './render/dynamics.ts';
 import { GlowLights, Particles } from './render/effects.ts';
 import { DecorRenderer, TreeRenderer } from './render/flora.ts';
+import { PowerRenderer } from './render/powers.ts';
 import { setWaterBiome, terrainUniforms, TerrainManager } from './render/terrain.ts';
 import { PostFX } from './render/post.ts';
 import { SkyRig } from './render/sky.ts';
@@ -68,6 +69,7 @@ function groundAt(x: number, z: number): number {
 }
 const creatures = new Creatures(scene, groundAt);
 const animals = new AnimalRenderer(scene);
+const powerView = new PowerRenderer(scene, particles, groundAt);
 /** the latest season + weather from the worker */
 let climate = readClimate(undefined);
 const clock = new TickClock();
@@ -197,7 +199,13 @@ const input = new ToolInput(canvas, rig, chunks.mats, chunks.fills, state);
 input.onStrokeStart = () => {
   if (state.tool !== 'inspect') send({ t: 'snapshot' });
 };
+/** which way the camera is from a spot (meteors fly in from beyond it, so you see them coming) */
+function viewFrom(x: number, z: number): number {
+  const c = rig.camera.position;
+  return Math.atan2(c.z - (z + 0.5), c.x - (x + 0.5));
+}
 input.onApply = (a: ToolApply) => {
+  a.view = viewFrom(a.x, a.z);
   send({ t: 'tool', a });
   feedback(a);
 };
@@ -222,6 +230,13 @@ function feedback(a: ToolApply) {
     case 'heat': sound.heat(); break;
     case 'cool': sound.cool(); break;
     case 'pour': if (st === State.LIQUID) sound.place(true); break;
+    case 'sculpt': {
+      sound.sculpt(!!a.alt);
+      const m = chunks.matAt(a.x, a.y, a.z);
+      if (m && Math.random() < 0.35) particles.dust(a.x + 0.5, a.y + 1, a.z + 0.5, m);
+      break;
+    }
+    case 'grow': sound.grow(); break;
   }
 }
 
@@ -256,6 +271,7 @@ worker.onmessage = (ev: MessageEvent<ToMain>) => {
       decor.set(msg.decor);
       creatures.reset(biome, decor.spots(2));
       animals.setBiome(biome);
+      powerView.setBiome(biome);
       if (!started) {
         loadBar.style.width = '100%';
         loadLabel.textContent = 'Ready';
@@ -278,6 +294,8 @@ worker.onmessage = (ev: MessageEvent<ToMain>) => {
       trees.set(msg.trees);
       lastTrees = msg.trees;
       animals.set(msg.animals);
+      powerView.set(msg.powers);
+      if (msg.decor.length) decor.add(msg.decor);
       glow.set(msg.lights);
       climate = readClimate(msg.climate);
       Object.assign(stats, msg.stats);
@@ -334,6 +352,10 @@ function handleEvent(e: { t: string; x: number; y: number; z: number; r?: number
     creatures.scare(e.x, e.y, e.z, 0.6);
   } else if (e.t === 'launch') {
     sound.launch();
+  } else if (e.t === 'meteor') {
+    sound.meteor(e.r ?? 2);
+  } else if (e.t === 'quake') {
+    creatures.scare(e.x, e.y, e.z, 2);
   } else if (e.t === 'call') {
     sound.animal(e.c ?? 0, d);
   } else if (e.t === 'thunder') {
@@ -398,7 +420,15 @@ let fpsFrames = 0, fpsTime = 0, fps = 60, frameMsAvg = 16;
 let slowTime = 0, fastTime = 0;
 const toolColors: Record<ToolName, number> = {
   add: 0xffffff, erase: 0xff5d6c, dig: 0xffa94d, heat: 0xff7b39, cool: 0x7fe0ff, explode: 0xffd84d, pour: 0x8fc8ff, inspect: 0xffffff,
+  sculpt: 0xd8b27a, grow: 0x8be06a, spawn: 0xfff1c9, lightning: 0xc3b5ff, meteor: 0xff8a3d, tornado: 0xcfd6dd, quake: 0xe0a86a, volcano: 0xff5a2a,
 };
+/** how big the brush preview is (Spawn and Lightning hit one spot) */
+function previewRadius(): number {
+  if (state.tool === 'inspect') return 0;
+  if (state.tool === 'spawn') return 0.6;
+  if (state.tool === 'lightning') return 0.9;
+  return brushRadius(state.brush);
+}
 const tmpColor = new THREE.Color();
 const WHITE = new THREE.Color(0xffffff);
 
@@ -419,7 +449,7 @@ function frame() {
   const h = input.hit;
   if (state.tool === 'add' || state.tool === 'pour') tmpColor.set(MATERIALS[state.mat].color).lerp(WHITE, 0.35);
   else tmpColor.set(toolColors[state.tool]);
-  brush.show(started && !rig.cinematic ? h : null, state.tool === 'inspect' ? 0 : brushRadius(state.brush), tmpColor, state.tool === 'add');
+  brush.show(started && !rig.cinematic ? h : null, previewRadius(), tmpColor, state.tool === 'add');
   brush.update(dt, elapsed);
 
   // inspect
@@ -470,6 +500,10 @@ function frame() {
   weather.update(dt, elapsed, rig.camera, rig.controls.target, climate, night, biome, lastTrees);
   creatures.update(dt, elapsed, sky.dayFactor, climate, biome, lastTrees, weather.rainHere);
   animals.update(dt, elapsed);
+  powerView.update(dt, elapsed, since, rig.camera, night);
+  // earthquakes and eruptions shake the camera
+  if (powerView.shake > 0.01) rig.addShake(powerView.shake * 1.3 * dt * 6);
+  sound.setPowers(powerView.roar, powerView.rumble);
   sendDaylight(dt);
   decor.update(dt);
   mistFromDrops(dt, night);
@@ -632,6 +666,9 @@ function base64ToBytes(s: string): Uint8Array {
   /** how many of each animal are drawn: sheep, ducks, lizards, penguins, crabs, fish */
   get animals() { return animals.counts; },
   animalView: animals,
+  /** the lasting powers on the go: kind (0 meteor, 1 tornado, 2 quake, 3 volcano), position, strength, size, age */
+  get powers() { return powerView.list; },
+  powerView,
   frameIsland,
   look(px: number, py: number, pz: number, tx: number, ty: number, tz: number) {
     rig.setView(px, py, pz, tx, ty, tz);
@@ -639,7 +676,7 @@ function base64ToBytes(s: string): Uint8Array {
   get undoDepth() { return undoDepth; },
   eventCounts,
   start: () => enterBtn.click(),
-  apply: (a: ToolApply) => { send({ t: 'tool', a }); },
+  apply: (a: ToolApply) => { send({ t: 'tool', a: { view: viewFrom(a.x, a.z), ...a } }); },
 };
 
 frame();

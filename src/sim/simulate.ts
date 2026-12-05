@@ -18,6 +18,7 @@ import {
 import { KIND_GRAIN, KIND_ROCK, Physics } from './physics.ts';
 import { Structure } from './structure.ts';
 import { Animals } from './animals.ts';
+import { Powers } from './powers.ts';
 import { sproutHeight, sproutKind, Trees } from './trees.ts';
 import { F_BURNING, F_SETTLED, F_SOURCE, F_TRICKLE, SOLID_FILL, World } from './world.ts';
 
@@ -44,6 +45,7 @@ export class Simulator {
   structure: Structure;
   climate: Climate;
   animals: Animals;
+  powers: Powers;
   stats: TickStats = { awake: 0, heated: 0, tickMs: 0, liquidMs: 0, physicsMs: 0 };
   private order = new Int32Array(CHUNKS);
   private heatMask = new Uint8Array(CHUNKS);
@@ -63,6 +65,7 @@ export class Simulator {
     this.structure = new Structure(w, this.physics);
     this.climate = new Climate(w, this.gas, this.trees);
     this.animals = new Animals(w);
+    this.powers = new Powers(this);
     // thunder sends the animals running
     this.climate.onStrike = (x, z) => this.animals.frighten(x, z, 30);
   }
@@ -102,6 +105,7 @@ export class Simulator {
     this.liquids.clearDrops();
     this.gas.clear();
     this.physics.reset();
+    this.powers.clear();
   }
 
   step(): void {
@@ -165,6 +169,7 @@ export class Simulator {
     this.ventTick();
     this.trees.update(dt);
     this.animals.step(dt, this.trees.list);
+    this.powers.step(dt);
     const tp = performance.now();
     this.physics.step((x, y, z, m, a, t) => this.depositFill(x, y, z, m, a, t));
     this.structure.run();
@@ -518,6 +523,9 @@ export class Simulator {
           if (wt > 0.85) d *= 0.85 / wt;
           let nt = T + d;
           nt += (a - nt) * Math.min(0.5, T_RELAX[m] * 2);
+          // molten rock holds a lot of heat, and gives off more as it sets: it cools a third as fast,
+          // so lava runs a fair way before it crusts over
+          if (m === M.LAVA && nt < T) nt = T + (nt - T) * 0.33;
           // snap to ambient once it's indistinguishable, so the fast path above kicks in
           if (nt - a < 0.05 && a - nt < 0.05) nt = a;
           if (m === M.LAVA && (flags[i] & F_SOURCE) && nt < 1200) nt = 1200;

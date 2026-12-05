@@ -52,6 +52,18 @@ export const TOOLS: { id: ToolName; name: string; key: string; desc: string }[] 
   { id: 'inspect', name: 'Inspect', key: 'I', desc: 'Hover to read material, temperature and state.' },
 ];
 
+/** the god powers, on their own bar */
+export const POWERS: { id: ToolName; name: string; key: string; desc: string }[] = [
+  { id: 'sculpt', name: 'Sculpt', key: 'U', desc: 'Raise the ground under the brush. Hold <kbd>Shift</kbd> to lower it.' },
+  { id: 'grow', name: 'Grow', key: 'G', desc: 'Paint life: bare earth turns green, flowers come up and saplings take root.' },
+  { id: 'spawn', name: 'Spawn animal', key: 'S', desc: 'Drop in an animal that lives on this island (in water: a fish or a duck).' },
+  { id: 'lightning', name: 'Lightning', key: 'L', desc: 'Call down a bolt right where you click.' },
+  { id: 'meteor', name: 'Meteor', key: 'O', desc: 'A burning rock falls from space. A bigger brush makes a bigger crater.' },
+  { id: 'tornado', name: 'Tornado', key: 'Y', desc: 'A twister wanders the island, lifting sand, water, trees and sheep.' },
+  { id: 'quake', name: 'Earthquake', key: 'Q', desc: 'Shake the ground: slopes slide, cliffs crumble and a crack opens.' },
+  { id: 'volcano', name: 'Volcano', key: 'Z', desc: 'Raise a volcano that erupts lava, glowing bombs and ash.' },
+];
+
 const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
 
 export class UI {
@@ -59,6 +71,8 @@ export class UI {
   private tip = document.getElementById('tip')!;
   private hud = document.getElementById('hud')!;
   private toolButtons = new Map<ToolName, HTMLButtonElement>();
+  private powerBar!: HTMLElement;
+  private powerBtn!: HTMLButtonElement;
   private swatches = new Map<number, HTMLElement>();
   private brushSize!: HTMLElement;
   private currentMat!: HTMLElement;
@@ -177,6 +191,9 @@ export class UI {
       this.toolButtons.set(t.id, b);
       tb.appendChild(b);
     }
+    // the god powers live on a second bar that opens above this one
+    this.powerBtn = this.btn('powers', '<b>God powers</b><span class="d">Sculpt, grow, spawn animals, lightning, meteors, tornadoes, earthquakes and volcanoes.</span>', () => this.togglePowers(), 'ib tool powers-btn');
+    tb.appendChild(this.powerBtn);
     tb.appendChild(sep());
     const brush = document.createElement('div');
     brush.id = 'brush';
@@ -187,6 +204,16 @@ export class UI {
     brush.append(minus, this.brushSize, plus);
     tb.appendChild(brush);
     hud.appendChild(tb);
+    this.powerBar = document.createElement('div');
+    this.powerBar.id = 'powerbar';
+    this.powerBar.className = 'glass hidden';
+    for (const t of POWERS) {
+      const b = this.btn(t.id, `<b>${t.name}</b><kbd>${t.key}</kbd><span class="d">${t.desc}</span>`, () => this.a.setTool(t.id), 'ib tool');
+      b.insertAdjacentHTML('beforeend', `<span class="key">${t.key}</span>`);
+      this.toolButtons.set(t.id, b);
+      this.powerBar.appendChild(b);
+    }
+    hud.appendChild(this.powerBar);
 
     // inspect panel
     this.inspect = document.createElement('div');
@@ -287,6 +314,14 @@ export class UI {
         ${row('<kbd>X</kbd>', 'Explode')}
         ${row('<kbd>P</kbd>', 'Rain / Pour')}
         ${row('<kbd>I</kbd>', 'Inspect')}
+        ${row('<kbd>U</kbd> (<kbd>Shift</kbd> lowers)', 'Sculpt the ground')}
+        ${row('<kbd>G</kbd>', 'Grow plants')}
+        ${row('<kbd>S</kbd>', 'Spawn an animal')}
+        ${row('<kbd>L</kbd>', 'Lightning')}
+        ${row('<kbd>O</kbd>', 'Meteor')}
+        ${row('<kbd>Y</kbd>', 'Tornado')}
+        ${row('<kbd>Q</kbd>', 'Earthquake')}
+        ${row('<kbd>Z</kbd>', 'Volcano')}
         ${row('<kbd>Space</kbd>', 'Pause / play')}
         ${row('<kbd>N</kbd>', 'Step one tick')}
         ${row('<kbd>-</kbd> / <kbd>=</kbd>', 'Simulation speed')}
@@ -344,6 +379,14 @@ export class UI {
         case 'x': this.a.setTool('explode'); break;
         case 'p': this.a.setTool('pour'); break;
         case 'i': this.a.setTool('inspect'); break;
+        case 'u': this.a.setTool('sculpt'); break;
+        case 'g': this.a.setTool('grow'); break;
+        case 's': this.a.setTool('spawn'); break;
+        case 'l': this.a.setTool('lightning'); break;
+        case 'o': this.a.setTool('meteor'); break;
+        case 'y': this.a.setTool('tornado'); break;
+        case 'q': this.a.setTool('quake'); break;
+        case 'z': this.a.setTool('volcano'); break;
         case ' ': e.preventDefault(); this.a.togglePause(); break;
         case 'n': this.a.step(); break;
         case 'r': this.a.regen(null, e.shiftKey ? Math.floor(Math.random() * BIOMES.length) : undefined); break;
@@ -384,7 +427,7 @@ export class UI {
       this.tip.classList.add('show');
       const tw = this.tip.offsetWidth, th = this.tip.offsetHeight;
       let x: number, y: number;
-      if (t.closest('#toolbar')) { x = r.left + r.width / 2 - tw / 2; y = r.top - th - 10; }
+      if (t.closest('#toolbar') || t.closest('#powerbar')) { x = r.left + r.width / 2 - tw / 2; y = r.top - th - 10; }
       else if (t.closest('#palette')) { x = r.right + 12; y = r.top + r.height / 2 - th / 2; }
       else { x = r.left + r.width / 2 - tw / 2; y = r.bottom + 10; }
       x = Math.max(8, Math.min(innerWidth - tw - 8, x));
@@ -397,6 +440,16 @@ export class UI {
   // ─── state display ───
   showTool(t: ToolName) {
     for (const [id, b] of this.toolButtons) b.classList.toggle('active', id === t);
+    const power = POWERS.some((p) => p.id === t);
+    this.powerBtn.classList.toggle('active', power);
+    if (power) this.togglePowers(true);
+  }
+  /** open or close the god powers bar */
+  togglePowers(force?: boolean) {
+    const open = force ?? this.powerBar.classList.contains('hidden');
+    this.powerBar.classList.toggle('hidden', !open);
+    this.powerBtn.classList.toggle('on', open);
+    this.hud.classList.toggle('powers-open', open);
   }
   showMat(m: number) {
     for (const [id, s] of this.swatches) s.classList.toggle('active', id === m);

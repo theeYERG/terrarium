@@ -8,7 +8,15 @@ import type { SimEvent } from './world.ts';
 /** floats per tree in the frame message: id, state, burn, onFire, x, y, z, kind, h, seed, growth */
 export const TREE_STRIDE = 11;
 
-export type ToolName = 'add' | 'erase' | 'dig' | 'heat' | 'cool' | 'explode' | 'pour' | 'inspect';
+export type ToolName = 'add' | 'erase' | 'dig' | 'heat' | 'cool' | 'explode' | 'pour' | 'inspect'
+  | 'sculpt' | 'grow' | 'spawn' | 'lightning' | 'meteor' | 'tornado' | 'quake' | 'volcano';
+
+/** the god powers (see src/sim/powers.ts) */
+export const POWER_TOOLS: ToolName[] = ['sculpt', 'grow', 'spawn', 'lightning', 'meteor', 'tornado', 'quake', 'volcano'];
+/** the powers that last a while, sent with every frame */
+export const P_METEOR = 0, P_TORNADO = 1, P_QUAKE = 2, P_VOLCANO = 3;
+/** floats per power in the frame message: kind, x, y, z, then velocity (meteor) or strength, size, age, and the id */
+export const POWER_STRIDE = 8;
 
 export interface ToolApply {
   tool: ToolName;
@@ -16,6 +24,10 @@ export interface ToolApply {
   x: number; y: number; z: number; // hit cell
   nx: number; ny: number; nz: number; // face normal
   r: number; // brush radius in cells
+  /** Sculpt: lower the ground instead of raising it (Shift held) */
+  alt?: boolean;
+  /** which way the camera is from the spot (radians, atan2 of z then x): a meteor comes in from beyond it */
+  view?: number;
 }
 
 export interface IslandMsgInfo {
@@ -46,6 +58,9 @@ export type ToMain =
     gas: Float32Array; // 9 per gas particle
     trees: Float32Array; // TREE_STRIDE per tree
     animals: Float32Array; // ANIMAL_STRIDE per animal
+    powers: Float32Array; // POWER_STRIDE per lasting power (meteors, tornadoes, quakes, volcanoes)
+    /** flowers and grass the Grow power just made */
+    decor: DecorSpec[];
     newChunks: ChunkSpawn[];
     events: SimEvent[];
     lights: number[]; // x,y,z,intensity,fire * n

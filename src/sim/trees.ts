@@ -104,7 +104,7 @@ export class Trees {
   }
 
   /** can a young tree of this kind take root in column (x, z)? Its base height, or -1 */
-  site(x: number, z: number, kind: number): number {
+  site(x: number, z: number, kind: number, anyWeather = false): number {
     const w = this.w;
     if (x < 1 || z < 1 || x >= SX - 1 || z >= SZ - 1) return -1;
     const open = (m: number) => m === M.AIR || T_STATE[m] === State.GAS;
@@ -114,7 +114,7 @@ export class Trees {
     if (y <= 0 || !soilFor(kind, w.mat[i]) || w.fill[i] < 150) return -1;
     for (let k = 1; k <= 8 && y + k < SY; k++) if (!open(w.mat[i + k * LAYER])) return -1;
     const temp = w.temp[i + LAYER];
-    if (temp < 3 || temp > 40) return -1;
+    if (!anyWeather && (temp < 3 || temp > 40)) return -1;
     if (this.crowded(x + 0.5, z + 0.5, kind === TREE_CACTUS ? 2.5 : 3.2)) return -1;
     return y + w.fill[i] / 255 - 0.15;
   }
@@ -159,6 +159,33 @@ export class Trees {
       const l = Math.hypot(dx, dz) || 1;
       this.fall(t, dx / l * p, p * 0.4, dz / l * p);
       if (d < r) t.onFire = true;
+    }
+  }
+
+  /** knock one tree over (a tornado, an earthquake, a volcano rising under it) */
+  topple(t: TreeState, ix: number, iy: number, iz: number) {
+    if (t.state !== TREE_STANDING && t.state !== TREE_BURNING && t.state !== TREE_BURNT) return;
+    this.fall(t, ix, iy, iz);
+  }
+
+  /** the ground moved under the trees around (x, z) (sculpting): standing trees ride up or down with it */
+  settle(x: number, z: number, r: number) {
+    const w = this.w;
+    for (const t of this.list) {
+      if (t.state !== TREE_STANDING && t.state !== TREE_BURNING && t.state !== TREE_BURNT) continue;
+      if ((t.x - x) ** 2 + (t.z - z) ** 2 > r * r) continue;
+      const ix = Math.floor(t.x), iz = Math.floor(t.z);
+      if (ix < 0 || iz < 0 || ix >= SX || iz >= SZ) continue;
+      const col = ix + iz * SX;
+      for (let y = Math.min(SY - 1, Math.floor(t.y) + 3); y >= Math.max(0, Math.floor(t.y) - 4); y--) {
+        const i = col + y * LAYER;
+        const st = T_STATE[w.mat[i]];
+        if ((st === State.SOLID || st === State.POWDER) && w.fill[i] >= 60) {
+          const g = y + w.fill[i] / 255 - 0.15;
+          if (Math.abs(g - t.y) < 3.5) t.y = g;
+          break;
+        }
+      }
     }
   }
 

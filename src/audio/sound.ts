@@ -10,6 +10,8 @@ export class Sound {
   private fireGain: GainNode | null = null;
   private rainGain: GainNode | null = null;
   private windGain: GainNode | null = null;
+  private tornadoGain: GainNode | null = null;
+  private rumbleGain: GainNode | null = null;
   private rainAmt = 0;
   private lastPlay: Record<string, number> = {};
   muted = localStorage.getItem('terrarium-muted') === '1';
@@ -227,11 +229,76 @@ export class Sound {
     this.windGain = ctx.createGain();
     this.windGain.gain.value = 0;
     src.connect(wf).connect(gust).connect(this.windGain).connect(this.master!);
+    // a tornado's roar: band-passed noise swept quickly up and down
+    const tf = ctx.createBiquadFilter();
+    tf.type = 'bandpass';
+    tf.frequency.value = 520;
+    tf.Q.value = 0.9;
+    const tl = ctx.createOscillator();
+    tl.frequency.value = 0.8;
+    const tlg = ctx.createGain();
+    tlg.gain.value = 260;
+    tl.connect(tlg).connect(tf.frequency);
+    this.tornadoGain = ctx.createGain();
+    this.tornadoGain.gain.value = 0;
+    src.connect(tf).connect(this.tornadoGain).connect(this.master!);
+    // the ground rumbling (earthquakes, volcanoes): very low noise
+    const rf = ctx.createBiquadFilter();
+    rf.type = 'lowpass';
+    rf.frequency.value = 110;
+    rf.Q.value = 1.2;
+    this.rumbleGain = ctx.createGain();
+    this.rumbleGain.gain.value = 0;
+    src.connect(rf).connect(this.rumbleGain).connect(this.master!);
+    tl.start();
     src.start();
     lfo.start();
     wl.start();
     gl.start();
     this.ambience = g;
+  }
+
+  /** Called each frame: how loud the twisters roar and the ground rumbles (0..1 each). */
+  setPowers(tornado: number, rumble: number) {
+    if (!this.ctx || !this.tornadoGain || !this.rumbleGain) return;
+    const t = this.ctx.currentTime;
+    this.tornadoGain.gain.setTargetAtTime(Math.min(0.32, tornado * 0.32), t, 0.3);
+    this.rumbleGain.gain.setTargetAtTime(Math.min(0.7, rumble * 0.7), t, 0.15);
+  }
+
+  /** a meteor screaming in for `seconds` (the boom comes with the impact) */
+  meteor(seconds: number) {
+    if (!this.ok('meteor', 300)) return;
+    const ctx = this.ctx!;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.Q.value = 1.1;
+    const g = ctx.createGain();
+    const t = ctx.currentTime;
+    f.frequency.setValueAtTime(2600, t);
+    f.frequency.exponentialRampToValueAtTime(240, t + seconds);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.24, t + seconds * 0.95);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + seconds + 0.25);
+    src.connect(f).connect(g).connect(this.master!);
+    src.start(t);
+    src.stop(t + seconds + 0.3);
+  }
+
+  /** the Sculpt brush: a soft earthy scrape (lower for digging down) */
+  sculpt(lower: boolean) {
+    if (!this.ok('sculpt', 110)) return;
+    this.noise(0.14, 'lowpass', lower ? 300 : 480, 0.9, 0.07);
+    this.tone(lower ? 80 : 100, 0.15, 0.04, 'sine', lower ? 55 : 130);
+  }
+
+  /** the Grow brush: a little sparkle */
+  grow() {
+    if (!this.ok('grow', 160)) return;
+    this.tone(1100 + Math.random() * 500, 0.24, 0.028, 'sine', 1700 + Math.random() * 400);
   }
 
   /** Called each frame: how hard it's raining where the camera is (0..1) and the wind speed. */

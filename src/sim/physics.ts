@@ -216,6 +216,38 @@ export class Physics {
     }
   }
 
+  /** a tornado: bodies near the funnel whirl round it and rise, then fly out of the top */
+  swirl(x: number, y: number, z: number, r: number, s: number) {
+    for (const b of this.bodies) {
+      if (!b.body || b.merge) continue;
+      const t = b.body.translation();
+      const dx = t.x - x, dz = t.z - z, d = Math.hypot(dx, dz) || 0.01;
+      const h = t.y - y;
+      if (d > r || h < -4 || h > 36) continue;
+      const v = b.body.linvel();
+      const f = (1 - d / r) * s;
+      const heavy = b.kind === KIND_CHUNK ? 0.3 : b.kind === KIND_TREE ? 0.6 : 1;
+      const spin = 3 + 13 * f, pull = h < 24 ? 3 : -6;
+      const wx = (-dz / d) * spin - (dx / d) * pull, wz = (dx / d) * spin - (dz / d) * pull, wy = h < 24 ? 8 + 6 * f : 2;
+      const k = Math.min(1, 0.12 + 0.2 * f) * heavy;
+      b.body.setLinvel({ x: v.x + (wx - v.x) * k, y: v.y + (wy - v.y) * k * 0.6, z: v.z + (wz - v.z) * k }, true);
+      b.still = 0;
+    }
+  }
+
+  /** an earthquake: everything loose on the ground hops and rattles */
+  jolt(x: number, z: number, r: number, s: number) {
+    const rng = this.w.rng;
+    for (const b of this.bodies) {
+      if (!b.body || b.merge) continue;
+      const t = b.body.translation();
+      if (Math.hypot(t.x - x, t.z - z) > r) continue;
+      const v = b.body.linvel();
+      b.body.setLinvel({ x: v.x + (rng.next() - 0.5) * 3 * s, y: v.y + (1 + rng.next() * 2.5) * s, z: v.z + (rng.next() - 0.5) * 3 * s }, true);
+      b.still = 0;
+    }
+  }
+
   step(deposit: (x: number, y: number, z: number, mat: number, amount: number, temp: number) => number) {
     const t0 = performance.now();
     const w = this.w;

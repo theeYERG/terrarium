@@ -5,15 +5,16 @@ import { A_FISH, A_LIZARD, A_PENGUIN, A_SHEEP } from '../src/sim/animals.ts';
 import { DESERT } from '../src/sim/biomes.ts';
 import { F_SEASON, WX_CLEAR, WX_RAIN, WX_SNOW, WX_STORM } from '../src/sim/climate.ts';
 import { CHUNKS, idx, LAYER, VOLUME } from '../src/sim/constants.ts';
-import { generateIsland } from '../src/sim/generate.ts';
-import { M } from '../src/sim/materials.ts';
+import { generateIsland, TREE_OAK } from '../src/sim/generate.ts';
+import { M, State, T_STATE } from '../src/sim/materials.ts';
 import { meshChunk } from '../src/sim/mesher.ts';
 import { initPhysics } from '../src/sim/physics.ts';
+import type { ToolApply, ToolName } from '../src/sim/protocol.ts';
 import { Simulator } from '../src/sim/simulate.ts';
 import { decodeWorld, encodeWorld } from '../src/sim/snapshot.ts';
 import { applyTool } from '../src/sim/tools.ts';
-import { TREE_BURNING, TREE_BURNT, TREE_FALLEN, TREE_GONE } from '../src/sim/trees.ts';
-import { World } from '../src/sim/world.ts';
+import { TREE_BURNING, TREE_BURNT, TREE_FALLEN, TREE_GONE, TREE_STANDING } from '../src/sim/trees.ts';
+import { F_SOURCE, World } from '../src/sim/world.ts';
 
 await initPhysics();
 let failed = 0;
@@ -730,6 +731,210 @@ function runEvents(w: World, sim: Simulator, n: number, seen: Record<string, num
   const swam = fish.filter((a, k) => Math.hypot(a.x - start[k][0], a.z - start[k][1]) > 1).length;
   check('fish swim about their pond and now and then leap out of it', fish.length === 4 && inPond === 4 && swam >= 3 && leaps >= 1,
     `${inPond}/4 in the pond, ${swam} on the move, ${leaps} leaps in 2 minutes`);
+}
+
+// 24. God powers: sculpt, grow, spawn, lightning, meteor, tornado, earthquake, volcano
+/** a thick island floor (stone from y 2 up) with a top layer, for powers that dig deep */
+function ground(w: World, y: number, top: number = M.STONE) {
+  for (let z = 16; z <= 112; z++) for (let x = 16; x <= 112; x++) {
+    for (let yy = 2; yy < y; yy++) { const i = idx(x, yy, z); w.mat[i] = M.STONE; w.fill[i] = 255; }
+    const i = idx(x, y, z); w.mat[i] = top; w.fill[i] = 255;
+  }
+  w.markAllDirty();
+}
+const power = (tool: ToolName, x: number, y: number, z: number, r = 2.5, alt = false): ToolApply => ({ tool, mat: 0, x, y, z, nx: 0, ny: 1, nz: 0, r, alt });
+/** how high the ground stands in column (x, z) */
+function height(w: World, x: number, z: number) {
+  for (let y = 62; y >= 0; y--) {
+    const i = idx(x, y, z), st = T_STATE[w.mat[i]];
+    if (st === State.SOLID || st === State.POWDER) return y + w.fill[i] / 255;
+  }
+  return -1;
+}
+/** run ticks, counting the events (and the discoveries by name) */
+function watch(w: World, sim: Simulator, n: number, seen: Record<string, number>, each?: () => void) {
+  for (let k = 0; k < n; k++) {
+    if (k % 5 === 0) syncColliders(w, sim);
+    sim.step();
+    for (const e of w.events) {
+      seen[e.t] = (seen[e.t] ?? 0) + 1;
+      if (e.t === 'disc') seen['disc:' + e.d] = (seen['disc:' + e.d] ?? 0) + 1;
+    }
+    w.events.length = 0;
+    each?.();
+  }
+  return seen;
+}
+{
+  // Sculpt: raising builds a hill with the grass kept on top (a tree on it rides up), lowering digs it
+  // back down with the grass following, and it never digs through the floor of the island
+  const { w, sim } = fresh();
+  ground(w, 10, M.GRASS);
+  const tree = sim.trees.plant(66.5, 10.85, 64.5, TREE_OAK, 6, 7);
+  const h0 = height(w, 64, 64);
+  for (let k = 0; k < 60; k++) { applyTool(sim, power('sculpt', 64, 10, 64)); sim.step(); }
+  const h1 = height(w, 64, 64);
+  const top1 = w.mat[idx(64, Math.ceil(h1) - 1, 64)];
+  let holes = 0;
+  for (let y = 2; y < Math.ceil(h1) - 1; y++) if (T_STATE[w.mat[idx(64, y, 64)]] !== State.SOLID) holes++;
+  check('Sculpt raises a hill with grass on top and solid ground under it, and a tree on it rides up',
+    h1 - h0 > 3 && top1 === M.GRASS && holes === 0 && tree.state === TREE_STANDING && tree.y > h0 + 2,
+    `ground ${h0.toFixed(1)} -> ${h1.toFixed(1)}, top cell ${top1 === M.GRASS ? 'grass' : top1}, ${holes} holes, tree base 10.9 -> ${tree.y.toFixed(1)}`);
+  for (let k = 0; k < 30; k++) { applyTool(sim, power('sculpt', 64, 10, 64, 2.5, true)); sim.step(); }
+  const h2 = height(w, 64, 64);
+  const top2 = w.mat[idx(64, Math.ceil(h2) - 1, 64)];
+  for (let k = 0; k < 400; k++) { applyTool(sim, power('sculpt', 64, 10, 64, 2.5, true)); sim.step(); }
+  const h3 = height(w, 64, 64);
+  check('Shift-sculpting lowers the ground with the grass following, but never digs through the island floor',
+    h2 < h1 - 1.5 && top2 === M.GRASS && h3 > 3 && h3 <= 4 && T_STATE[w.mat[idx(64, 2, 64)]] === State.SOLID,
+    `${h1.toFixed(1)} -> ${h2.toFixed(1)} (top cell ${top2 === M.GRASS ? 'grass' : top2}) -> ${h3.toFixed(1)} after a long dig (the floor is 2..4)`);
+}
+{
+  // Grow: bare earth turns green, flowers and tufts come up and saplings take root. Spawn drops in an animal.
+  const { w, sim } = fresh();
+  ground(w, 10, M.DIRT);
+  for (let k = 0; k < 48; k++) { applyTool(sim, power('grow', 64, 10, 64, 3.5)); run(w, sim, 2); }
+  let green = 0;
+  for (let z = 56; z <= 72; z++) for (let x = 56; x <= 72; x++) if (w.mat[idx(x, 10, z)] === M.GRASS) green++;
+  const flowers = sim.powers.newDecor.length, saplings = sim.trees.list.length;
+  check('Grow turns bare earth green, brings up flowers and grass and plants saplings', green >= 30 && flowers >= 3 && saplings >= 1,
+    `${green} cells turned green, ${flowers} flowers and tufts, ${saplings} saplings`);
+  const seen: Record<string, number> = {};
+  applyTool(sim, power('spawn', 80, 10, 80));
+  watch(w, sim, 60, seen);
+  const a = sim.animals.list[0];
+  check('Spawn drops in an animal that belongs on the island, and it lands on its feet',
+    sim.animals.list.length === 1 && a.kind === A_SHEEP && !a.air && Math.abs(a.y - 10.85) < 0.3 && (seen.call ?? 0) >= 1,
+    `${sim.animals.list.length} animal(s), kind ${a?.kind}, standing at ${a?.y.toFixed(2)}, ${seen.call ?? 0} calls`);
+}
+{
+  // Lightning: a bolt right where you click fuses sand into glass, and a tree it hits bursts into flame
+  const { w, sim } = fresh();
+  ground(w, 10, M.SAND);
+  const tree = sim.trees.plant(40.5, 10.85, 40.5, TREE_OAK, 6, 1);
+  const seen: Record<string, number> = {};
+  applyTool(sim, power('lightning', 64, 10, 64));
+  watch(w, sim, 2, seen);
+  const glass = w.mat[idx(64, 10, 64)] === M.GLASS;
+  applyTool(sim, power('lightning', 41, 10, 40));
+  watch(w, sim, 2, seen);
+  check('Lightning strikes where you click: sand fuses into glass, and a tree it hits bursts into flame',
+    glass && (seen.thunder ?? 0) === 2 && (seen['disc:fulgurite'] ?? 0) >= 1 && tree.onFire,
+    `glass under the bolt: ${glass}, ${seen.thunder ?? 0} thunderclaps, the tree on fire: ${tree.onFire}`);
+}
+{
+  // Meteor: it streaks down, blasts a crater, splashes molten rock about and leaves a lump of hot iron
+  const { w, sim } = fresh();
+  ground(w, 14, M.GRASS);
+  const seen: Record<string, number> = {};
+  applyTool(sim, power('meteor', 64, 14, 64));
+  let flight = 0;
+  watch(w, sim, 150, seen, () => { if (sim.powers.list.length) flight++; });
+  let deepest = 99;
+  for (let z = 61; z <= 67; z++) for (let x = 61; x <= 67; x++) deepest = Math.min(deepest, height(w, x, z));
+  const metal = count(w, M.METAL), molten = count(w, M.LAVA) + count(w, M.OBSIDIAN) + count(w, M.BASALT);
+  check('a meteor streaks down for a couple of seconds, then blasts a crater with a lump of hot iron at the bottom',
+    flight > 60 && flight < 85 && deepest < 12.5 && metal >= 1 && (seen['disc:meteorite'] ?? 0) === 1,
+    `in the air ${(flight / 30).toFixed(1)} s, crater floor at ${deepest.toFixed(1)} (the ground was at 15), ${metal} iron`);
+  check('molten rock and glowing stones splash out around the crater', molten > 0 && (seen.boom ?? 0) >= 1,
+    `${molten} cells of lava, obsidian and basalt, ${seen.boom ?? 0} booms`);
+}
+{
+  // Tornado: a twister wanders about sucking up sand, tearing out trees and carrying sheep up into the sky,
+  // then dies down, and everything it carried off comes back down
+  const { w, sim } = fresh();
+  ground(w, 10, M.GRASS);
+  for (let z = 40; z <= 88; z++) for (let x = 40; x <= 88; x++) if ((x + z) % 3 === 0) { const i = idx(x, 11, z); w.mat[i] = M.SAND; w.fill[i] = 200; }
+  w.markAllDirty();
+  const trees = Array.from({ length: 12 }, (_, k) => {
+    const a = (k / 12) * Math.PI * 2;
+    return sim.trees.plant(64.5 + Math.cos(a) * 7, 10.85, 64.5 + Math.sin(a) * 7, TREE_OAK, 6, k);
+  });
+  const sheep = Array.from({ length: 10 }, (_, k) => {
+    const a = ((k + 0.5) / 10) * Math.PI * 2;
+    const s = sim.animals.spawn(A_SHEEP, 64.5 + Math.cos(a) * 3, 10.85, 64.5 + Math.sin(a) * 3, 1)!;
+    s.timer = 99;
+    return s;
+  });
+  const seen: Record<string, number> = {};
+  applyTool(sim, power('tornado', 64, 10, 64));
+  let high = 0, grains = 0;
+  watch(w, sim, 30 * 12, seen, () => {
+    for (const s of sheep) if (s.air) high = Math.max(high, s.y - 10.85);
+    grains = Math.max(grains, sim.physics.bodies.filter((b) => b.kind === 0).length);
+  });
+  const toppled = trees.filter((t) => t.state !== TREE_STANDING).length;
+  check('a tornado sucks up sand, tears out trees and carries sheep up into the sky',
+    grains >= 5 && toppled >= 2 && high > 5 && (seen['disc:tornado'] ?? 0) === 1 && (seen['disc:sheepnado'] ?? 0) >= 1,
+    `${grains} grains in the air at once, ${toppled}/12 trees torn out, a sheep carried ${high.toFixed(1)} blocks up`);
+  watch(w, sim, 30 * 24, seen);
+  const down = sim.animals.list.filter((a) => !a.air).length;
+  check('it dies down after about 20 seconds and the sheep come back down to earth', sim.powers.list.length === 0 && down === sim.animals.list.length && down >= 8,
+    `${sim.powers.list.length} tornadoes left, ${down}/${sim.animals.list.length} sheep back on the ground`);
+}
+{
+  // Earthquake: cliff edges crumble into falling rocks, a crack opens through the ground, trees fall over
+  const { w, sim } = fresh();
+  ground(w, 10, M.GRASS);
+  const plateau = () => {
+    let n = 0;
+    for (let z = 50; z <= 58; z++) for (let x = 72; x <= 80; x++) for (let y = 11; y <= 16; y++) if (w.mat[idx(x, y, z)] === M.STONE) n++;
+    return n;
+  };
+  for (let z = 50; z <= 58; z++) for (let x = 72; x <= 80; x++) for (let y = 11; y <= 16; y++) { const i = idx(x, y, z); w.mat[i] = M.STONE; w.fill[i] = 255; }
+  w.markAllDirty();
+  const rock0 = plateau();
+  const trees = Array.from({ length: 8 }, (_, k) => {
+    const a = ((k + 0.5) / 8) * Math.PI * 2;
+    return sim.trees.plant(64.5 + Math.cos(a) * 10, 10.85, 64.5 + Math.sin(a) * 10, TREE_OAK, 6, k);
+  });
+  const seen: Record<string, number> = {};
+  applyTool(sim, power('quake', 64, 10, 64));
+  watch(w, sim, 30 * 7, seen);
+  const lost = rock0 - plateau();
+  let crack = 0;
+  for (let z = 36; z <= 92; z++) for (let x = 36; x <= 92; x++) if (w.mat[idx(x, 9, z)] === M.AIR && w.mat[idx(x, 10, z)] === M.AIR) crack++;
+  const fallen = trees.filter((t) => t.state !== TREE_STANDING).length;
+  check('an earthquake shakes cliff edges loose, opens a crack through the ground and knocks trees over',
+    lost >= 5 && crack >= 15 && fallen >= 3 && (seen.quake ?? 0) >= 1 && (seen['disc:earthquake'] ?? 0) === 1 && sim.powers.list.length === 0,
+    `${lost} rocks broke off the cliff, ${crack} columns cracked open, ${fallen}/8 trees fell`);
+}
+{
+  // Volcano: a cone of basalt rises, erupts lava, bombs and ash, then a lava pocket keeps smoking in its crater
+  const { w, sim } = fresh();
+  ground(w, 10, M.GRASS);
+  const tree = sim.trees.plant(66.5, 10.85, 64.5, TREE_OAK, 6, 3);
+  const vents0 = sim.vents.length;
+  const seen: Record<string, number> = {};
+  applyTool(sim, power('volcano', 64, 10, 64));
+  watch(w, sim, Math.round(30 * 6.5), seen);
+  let peak = 0;
+  for (let z = 44; z <= 84; z++) for (let x = 44; x <= 84; x++) peak = Math.max(peak, height(w, x, z));
+  const basalt = count(w, M.BASALT);
+  check('a volcano raises a cone of basalt out of the ground and knocks the trees on it over',
+    peak > 18 && basalt > 1000 && tree.state !== TREE_STANDING,
+    `the rim stands ${(peak - 11).toFixed(1)} blocks high, ${basalt} cells of basalt, the tree ${tree.state === TREE_STANDING ? 'still stands' : 'fell'}`);
+  let bombs = 0, lava = 0, flank = 0;
+  watch(w, sim, 30 * 29, seen, () => {
+    bombs = Math.max(bombs, sim.physics.bodies.filter((b) => b.kind === 1).length);
+    if (w.tick % 15) return;
+    let n = 0, out = 0;
+    for (let i = 0; i < VOLUME; i++) {
+      if (w.mat[i] !== M.LAVA) continue;
+      n++;
+      if (Math.hypot((i & 127) + 0.5 - 64.5, ((i >> 7) & 127) + 0.5 - 64.5) > 6) out++;
+    }
+    lava = Math.max(lava, n);
+    flank = Math.max(flank, out);
+  });
+  let source = 0, glowing = false;
+  for (let i = 0; i < VOLUME; i++) if (w.mat[i] === M.LAVA && (w.flags[i] & F_SOURCE)) { source++; glowing = w.mat[i + LAYER] === M.AIR; }
+  check('it erupts: a lava lake brims over the crater and runs down the flanks, and glowing bombs fly',
+    (seen['disc:volcano'] ?? 0) === 1 && lava > 30 && flank >= 5 && bombs >= 2,
+    `up to ${lava} cells of lava, ${flank} of them down the flanks, up to ${bombs} rocks in the air`);
+  check('then it calms down, with a glowing lava pocket left smoking in its crater',
+    sim.powers.list.length === 0 && source === 1 && glowing && sim.vents.length === vents0 + 1,
+    `${source} lava pocket${glowing ? ' open to the sky' : ' (buried)'}, ${sim.vents.length - vents0} new smoke vent`);
 }
 
 console.log(failed ? `\n${failed} test(s) failed` : '\nAll simulation tests passed');
