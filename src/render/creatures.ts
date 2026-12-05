@@ -399,7 +399,7 @@ export class Creatures {
         }
         d.position.set(x, y, z);
         d.rotation.set(0, f.yaw, 0, 'YZX');
-        d.scale.setScalar(this.flyP + 0.0001);
+        d.scale.setScalar(this.flyP * 1.35 + 0.0001);
         d.updateMatrix();
         this.flyMesh.setMatrixAt(i, d.matrix);
         const beat = f.rest > 0 ? 0.5 + 0.5 * Math.sin(time * 5 + f.ph) : 0.5 + 0.5 * Math.sin(time * 17 + f.ph);

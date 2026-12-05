@@ -262,6 +262,42 @@ export class Sound {
     }, delay);
   }
 
+  /** an animal call `distance` blocks away: a sheep's bleat, a duck's quack or a penguin's squawk */
+  animal(kind: number, distance: number) {
+    const v = Math.max(0, 1 - distance / 130);
+    if (v < 0.06 || !this.ok('animal' + kind, 400)) return;
+    const ctx = this.ctx!, t0 = ctx.currentTime;
+    const voice = (f0: number, f1: number, dur: number, type: OscillatorType, band: number, q: number, gain: number, vib: number, at = 0) => {
+      const t = t0 + at;
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.frequency.setValueAtTime(f0, t);
+      o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+      const lfo = ctx.createOscillator();
+      lfo.frequency.value = 6.5 + Math.random() * 2;
+      const lg = ctx.createGain();
+      lg.gain.value = vib;
+      lfo.connect(lg).connect(o.frequency);
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.value = band;
+      f.Q.value = q;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(gain, t + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(f).connect(g).connect(this.master!);
+      o.start(t); lfo.start(t);
+      o.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
+    };
+    const p = 0.9 + Math.random() * 0.25;
+    if (kind === 0) voice(290 * p, 240 * p, 0.6, 'sawtooth', 950, 1.6, 0.05 * v, 14);
+    else if (kind === 1) {
+      voice(230 * p, 190 * p, 0.13, 'square', 1250, 3, 0.035 * v, 0);
+      voice(240 * p, 180 * p, 0.15, 'square', 1250, 3, 0.03 * v, 0, 0.19);
+    } else if (kind === 3) voice(520 * p, 360 * p, 0.32, 'sawtooth', 1500, 2.2, 0.03 * v, 22);
+  }
+
   setDay(day: number) {
     if (this.ambience && this.ctx) this.ambience.gain.setTargetAtTime(0.02 + 0.025 * day, this.ctx.currentTime, 1);
   }

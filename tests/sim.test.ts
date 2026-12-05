@@ -1,6 +1,7 @@
 // Headless simulation tests (v2): run with `npm run test:sim` (plain Node, no browser).
 // Each test builds a small scene, runs ticks, and checks the physics/chemistry.
 
+import { A_FISH, A_LIZARD, A_PENGUIN, A_SHEEP } from '../src/sim/animals.ts';
 import { DESERT } from '../src/sim/biomes.ts';
 import { F_SEASON, WX_CLEAR, WX_RAIN, WX_SNOW, WX_STORM } from '../src/sim/climate.ts';
 import { CHUNKS, idx, LAYER, VOLUME } from '../src/sim/constants.ts';
@@ -626,6 +627,109 @@ function runEvents(w: World, sim: Simulator, n: number, seen: Record<string, num
   run(w, sim, 30 * 25);
   const snag = sim.trees.list.find((s) => s.id === 1);
   check('burnt snags crumble away after a while', standing && (!snag || snag.state === TREE_GONE), `still standing after 90 s: ${standing}; after 115 s: ${snag ? 'state ' + snag.state : 'gone from the list'}`);
+}
+
+// 23. Animals: they wander on dry land, flock, fall, run from fire, get singed and flung; fish leap
+{
+  // every island gets the animals of its biome
+  const w = new World();
+  const sim = new Simulator(w);
+  generateIsland(w, 20261125, 0);
+  sim.animals.populate(0);
+  const meadow = sim.animals.counts;
+  generateIsland(w, 20261125, 2);
+  sim.animals.populate(2);
+  const tundra = sim.animals.counts;
+  check('a meadow island gets sheep, ducks and fish; a tundra island gets penguins', meadow[A_SHEEP] >= 6 && meadow[1] >= 2 && meadow[A_FISH] >= 3 && tundra[A_PENGUIN] >= 3 && tundra[A_SHEEP] === 0,
+    `meadow ${meadow.join(' ')}, tundra ${tundra.join(' ')} (sheep ducks lizards penguins crabs fish)`);
+}
+{
+  // a flock of sheep on a meadow with a pond wanders and grazes, keeps together and keeps its feet dry
+  const { w, sim } = fresh();
+  slab(w, 10, M.GRASS);
+  for (let z = 60; z < 68; z++) for (let x = 60; x < 68; x++) for (const y of [9, 10]) { const i = idx(x, y, z); w.mat[i] = M.WATER; w.fill[i] = 0; w.mass[i] = 1; }
+  w.markAllDirty();
+  const start = [[50, 50], [52, 50], [50, 52], [53, 53], [76, 76], [78, 75]];
+  for (const [x, z] of start) sim.animals.spawn(A_SHEEP, x + 0.5, 10.85, z + 0.5, 1);
+  const spread0 = Math.hypot(77 - 51, 75.5 - 51);
+  run(w, sim, 1800);
+  const sheep = sim.animals.list;
+  const moved = sheep.map((a, k) => Math.hypot(a.x - start[k][0] - 0.5, a.z - start[k][1] - 0.5));
+  const wet = sheep.filter((a) => a.x >= 60 && a.x < 68 && a.z >= 60 && a.z < 68).length;
+  const cx = sheep.reduce((s, a) => s + a.x, 0) / sheep.length, cz = sheep.reduce((s, a) => s + a.z, 0) / sheep.length;
+  const spread = Math.max(...sheep.map((a) => Math.hypot(a.x - cx, a.z - cz)));
+  check('sheep wander and graze, drift together as a flock and keep out of the pond',
+    sheep.length === 6 && wet === 0 && moved.filter((d) => d > 1.5).length >= 4 && spread < spread0 * 0.6 && sheep.every((a) => a.y > 10.4 && a.y < 11.3),
+    `moved ${moved.map((d) => d.toFixed(1)).join(' ')} blocks, flock spread ${spread0.toFixed(0)} -> ${spread.toFixed(0)}, ${wet} in the pond`);
+}
+{
+  // dig the ground out from under a lizard and a sheep: both fall, the sheep floats down on its wool
+  const { w, sim } = fresh();
+  slab(w, 10, M.GRASS);
+  for (const px of [40, 80]) for (let y = 11; y <= 22; y++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const i = idx(px + dx, y, 64 + dz); w.mat[i] = M.STONE; w.fill[i] = 255; }
+  w.markAllDirty();
+  const liz = sim.animals.spawn(A_LIZARD, 40.5, 22.85, 64.5)!;
+  const sheep = sim.animals.spawn(A_SHEEP, 80.5, 22.85, 64.5)!;
+  liz.timer = sheep.timer = 99;
+  run(w, sim, 10);
+  for (const px of [40, 80]) for (let y = 12; y <= 22; y++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) w.set(idx(px + dx, y, 64 + dz), M.AIR);
+  let tLiz = -1, tSheep = -1;
+  for (let k = 1; k <= 300; k++) {
+    sim.step();
+    if (tLiz < 0 && !liz.air && liz.y < 13) tLiz = k;
+    if (tSheep < 0 && !sheep.air && sheep.y < 13) tSheep = k;
+  }
+  check('animals fall when the ground under them is dug away; a sheep floats down on its wool', tLiz > 0 && tSheep > tLiz * 1.8 && sim.animals.list.length === 2,
+    `the lizard landed after ${(tLiz / 30).toFixed(1)} s, the sheep after ${(tSheep / 30).toFixed(1)} s`);
+}
+{
+  // fire singes a sheep black, it runs from the heat, and its wool grows back
+  const { w, sim } = fresh();
+  slab(w, 10, M.GRASS);
+  const sheep = sim.animals.spawn(A_SHEEP, 64.5, 10.85, 64.5)!;
+  sheep.timer = 99;
+  for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const i = idx(64 + dx, 11, 64 + dz); w.temp[i] = 150; w.markHot(i); }
+  run(w, sim, 3);
+  const singed = sheep.wool;
+  const x0 = sheep.x, z0 = sheep.z;
+  run(w, sim, 60);
+  const fled = Math.hypot(sheep.x - x0, sheep.z - z0);
+  run(w, sim, 30 * 100);
+  check('fire singes a sheep black, it runs from the heat, and its wool grows back', singed < 0.1 && fled > 2 && sheep.wool > 0.95 && sim.animals.list.length === 1,
+    `wool ${singed.toFixed(2)} after the flames, ran ${fled.toFixed(1)} blocks, wool ${sheep.wool.toFixed(2)} 100 s later`);
+}
+{
+  // an explosion flings the animals around it through the air; they land again
+  const { w, sim } = fresh();
+  slab(w, 10, M.GRASS);
+  for (let k = 0; k < 4; k++) sim.animals.spawn(A_SHEEP, 56.5 + k * 4, 10.85, 70.5)!.timer = 99;
+  w.explosions.push(64.5, 11, 64.5, 4);
+  let maxH = 0;
+  for (let k = 0; k < 300; k++) { if (k % 5 === 0) syncColliders(w, sim); sim.step(); for (const a of sim.animals.list) maxH = Math.max(maxH, a.y); }
+  const alive = sim.animals.list.length;
+  check('an explosion flings nearby animals through the air, and they land again', maxH > 13 && alive >= 3 && sim.animals.list.every((a) => !a.air),
+    `highest point ${maxH.toFixed(1)} (ground 10.9), ${alive}/4 came down safely`);
+}
+{
+  // fish swim about their pond and now and then leap out of it
+  const { w, sim } = fresh();
+  slab(w, 10, M.STONE);
+  for (let z = 59; z <= 68; z++) for (let x = 59; x <= 68; x++) for (let y = 8; y <= 10; y++) { const i = idx(x, y, z); w.mat[i] = M.WATER; w.fill[i] = 0; w.mass[i] = 1; }
+  w.markAllDirty();
+  for (let k = 0; k < 4; k++) sim.animals.spawn(A_FISH, 61.5 + k * 2, 9.2, 63.5);
+  const start = sim.animals.list.map((a) => [a.x, a.z]);
+  let leaps = 0;
+  const wasAir = new Map<number, boolean>();
+  for (let k = 0; k < 30 * 120; k++) {
+    if (k % 5 === 0) syncColliders(w, sim);
+    sim.step();
+    for (const a of sim.animals.list) { if (a.air && !wasAir.get(a.id)) leaps++; wasAir.set(a.id, a.air); }
+  }
+  const fish = sim.animals.list;
+  const inPond = fish.filter((a) => a.x >= 59 && a.x < 69 && a.z >= 59 && a.z < 69 && a.y >= 7.9 && a.y < 11.2).length;
+  const swam = fish.filter((a, k) => Math.hypot(a.x - start[k][0], a.z - start[k][1]) > 1).length;
+  check('fish swim about their pond and now and then leap out of it', fish.length === 4 && inPond === 4 && swam >= 3 && leaps >= 1,
+    `${inPond}/4 in the pond, ${swam} on the move, ${leaps} leaps in 2 minutes`);
 }
 
 console.log(failed ? `\n${failed} test(s) failed` : '\nAll simulation tests passed');

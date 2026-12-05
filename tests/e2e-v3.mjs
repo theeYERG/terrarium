@@ -318,6 +318,41 @@ if (want('life')) {
   await ctx.close();
 }
 
+// ── animals: every island has its own; they sleep at night ──
+if (want('animals')) {
+  const islands = [['meadow', 0, 'sheep'], ['tundra', 3, 'penguins'], ['desert', 2, 'lizards'], ['tropical', 4, 'crabs']];
+  const found = [];
+  let errs = [];
+  for (const [b, kind, name] of islands) {
+    const { page, ctx, errors } = await open(undefined, '?seed=20261125&biome=' + b);
+    await page.evaluate(() => { const T = window.__terrarium; T.sky.running = false; T.sky.time = 0.42; });
+    await page.waitForTimeout(2500);
+    const counts = await page.evaluate(() => window.__terrarium.animals);
+    found.push(name + ' ' + counts[kind]);
+    const at = await page.evaluate((k) => { const p = window.__terrarium.animalView.positions; for (let o = 0; o < p.length; o += 4) if (p[o] === k) return [p[o + 1], p[o + 2], p[o + 3]]; return null; }, kind);
+    if (at) {
+      await page.evaluate(([x, y, z]) => H.look(x, y + 0.4, z, 22, 0.7, 0.75), at);
+      await page.waitForTimeout(1500);
+      await page.screenshot({ path: 'tests/out/v3-animals-' + b + '.png' });
+    }
+    if (b === 'meadow') {
+      // wait for night: the flock lies down to sleep
+      await page.evaluate(() => { window.__terrarium.sky.time = 0.02; });
+      let asleep = 0;
+      for (let k = 0; k < 30 && asleep < 4; k++) {
+        await page.waitForTimeout(500);
+        asleep = await page.evaluate(() => [...window.__terrarium.animalView.views.values()].filter((v) => v.kind === 0 && v.act === 3).length);
+      }
+      ok('the sheep lie down to sleep at night', asleep >= 4, asleep + ' of ' + counts[0] + ' asleep');
+    }
+    errs = errs.concat(errors);
+    found[found.length - 1] += counts[kind] > 0 ? '' : ' (none!)';
+    await ctx.close();
+  }
+  ok('every island has its own animals', !found.some((f) => f.includes('none')), found.join(', '));
+  ok('no page errors with the animals about', errs.length === 0, errs.slice(0, 3).join(' | ') || 'none');
+}
+
 await browser.close();
 const failed = results.filter((r) => !r).length;
 console.log(failed ? `\n${failed} check(s) failed` : `\nAll ${results.length} v3 checks passed`);

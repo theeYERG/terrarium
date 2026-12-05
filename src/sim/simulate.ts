@@ -5,7 +5,7 @@
 //   3. liquids (mass flow + droplets)
 //   4. heat conduction + phase changes (each with a colour blend or a puff, never a pop)
 //   5. slow random ticks (grass growth, mud drying)
-//   6. gas particles, trees, rigid bodies, structural collapse
+//   6. gas particles, trees, animals, rigid bodies, structural collapse
 
 import { Climate, F_SEASON } from './climate.ts';
 import { BASE_TPS, CHUNKS, CS, CX, CY, CZ, LAYER, SX, SY, SZ, VOLUME } from './constants.ts';
@@ -17,6 +17,7 @@ import {
 } from './materials.ts';
 import { KIND_GRAIN, KIND_ROCK, Physics } from './physics.ts';
 import { Structure } from './structure.ts';
+import { Animals } from './animals.ts';
 import { sproutHeight, sproutKind, Trees } from './trees.ts';
 import { F_BURNING, F_SETTLED, F_SOURCE, F_TRICKLE, SOLID_FILL, World } from './world.ts';
 
@@ -42,6 +43,7 @@ export class Simulator {
   trees: Trees;
   structure: Structure;
   climate: Climate;
+  animals: Animals;
   stats: TickStats = { awake: 0, heated: 0, tickMs: 0, liquidMs: 0, physicsMs: 0 };
   private order = new Int32Array(CHUNKS);
   private heatMask = new Uint8Array(CHUNKS);
@@ -60,6 +62,9 @@ export class Simulator {
     this.trees = new Trees(w, this.gas, this.physics);
     this.structure = new Structure(w, this.physics);
     this.climate = new Climate(w, this.gas, this.trees);
+    this.animals = new Animals(w);
+    // thunder sends the animals running
+    this.climate.onStrike = (x, z) => this.animals.frighten(x, z, 30);
   }
 
   /** smoke and steam vents from the island generator: x, y, z, type (0 smoke, 1 steam), [alive] */
@@ -159,6 +164,7 @@ export class Simulator {
     this.gas.step(dt);
     this.ventTick();
     this.trees.update(dt);
+    this.animals.step(dt, this.trees.list);
     const tp = performance.now();
     this.physics.step((x, y, z, m, a, t) => this.depositFill(x, y, z, m, a, t));
     this.structure.run();
@@ -781,6 +787,7 @@ export class Simulator {
     for (let k = 0; k < 6; k++) this.gas.spawn(GAS_SPARK, cx, cy, cz, (rng.next() - 0.5) * 16, 6 + rng.next() * 8, (rng.next() - 0.5) * 16);
     this.physics.blast(cx, cy, cz, r, 9);
     this.trees.knock(cx, cy, cz, r);
+    this.animals.blast(cx, cy, cz, r);
     w.event({ t: 'boom', x: cx, y: cy, z: cz, r });
   }
 

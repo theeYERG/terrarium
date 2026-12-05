@@ -23,10 +23,10 @@ export const AWAKE_TICKS = 6;
 export const SOLID_FILL = 128; // a terrain cell blocks things once it's at least half full
 
 export interface SimEvent {
-  t: 'boom' | 'sizzle' | 'splash' | 'ignite' | 'puff' | 'firework' | 'launch' | 'frost' | 'thunder' | 'disc' | 'quake' | 'meteor';
+  t: 'boom' | 'sizzle' | 'splash' | 'ignite' | 'puff' | 'firework' | 'launch' | 'frost' | 'thunder' | 'disc' | 'quake' | 'meteor' | 'call';
   x: number; y: number; z: number;
   r?: number;
-  c?: number; // colour (hex) for puffs and fireworks
+  c?: number; // colour (hex) for puffs and fireworks, the animal kind for calls
   d?: string; // discovery id
 }
 

@@ -6,6 +6,7 @@ import { Sound } from './audio/sound.ts';
 import { CameraRig } from './camera.ts';
 import { brushRadius, ToolInput, type ToolState } from './input.ts';
 import { BrushPreview } from './render/brush.ts';
+import { AnimalRenderer } from './render/animals.ts';
 import { Creatures } from './render/creatures.ts';
 import { BodyRenderer, DropRenderer, GasRenderer, TickClock } from './render/dynamics.ts';
 import { GlowLights, Particles } from './render/effects.ts';
@@ -66,6 +67,7 @@ function groundAt(x: number, z: number): number {
   return -1;
 }
 const creatures = new Creatures(scene, groundAt);
+const animals = new AnimalRenderer(scene);
 /** the latest season + weather from the worker */
 let climate = readClimate(undefined);
 const clock = new TickClock();
@@ -253,6 +255,7 @@ worker.onmessage = (ev: MessageEvent<ToMain>) => {
       ui.setSeed(seed);
       decor.set(msg.decor);
       creatures.reset(biome, decor.spots(2));
+      animals.setBiome(biome);
       if (!started) {
         loadBar.style.width = '100%';
         loadLabel.textContent = 'Ready';
@@ -274,6 +277,7 @@ worker.onmessage = (ev: MessageEvent<ToMain>) => {
       gas.set(msg.gas);
       trees.set(msg.trees);
       lastTrees = msg.trees;
+      animals.set(msg.animals);
       glow.set(msg.lights);
       climate = readClimate(msg.climate);
       Object.assign(stats, msg.stats);
@@ -330,6 +334,8 @@ function handleEvent(e: { t: string; x: number; y: number; z: number; r?: number
     creatures.scare(e.x, e.y, e.z, 0.6);
   } else if (e.t === 'launch') {
     sound.launch();
+  } else if (e.t === 'call') {
+    sound.animal(e.c ?? 0, d);
   } else if (e.t === 'thunder') {
     weather.lightning(e.x, e.y, e.z, rig.camera.position);
     sound.thunder(d);
@@ -463,6 +469,8 @@ function frame() {
   trees.update(dt, elapsed, bodies.treePose, climate.windX, climate.windZ);
   weather.update(dt, elapsed, rig.camera, rig.controls.target, climate, night, biome, lastTrees);
   creatures.update(dt, elapsed, sky.dayFactor, climate, biome, lastTrees, weather.rainHere);
+  animals.update(dt, elapsed);
+  sendDaylight(dt);
   decor.update(dt);
   mistFromDrops(dt, night);
   rocketTrails(dt, since);
@@ -502,6 +510,17 @@ function frame() {
   }
   (window as unknown as { __fps: number }).__fps = fps;
   (window as unknown as { __frameMs: number }).__frameMs = frameMsAvg;
+}
+
+let daylightSent = -1, daylightT = 0;
+/** the animals in the worker sleep at night: tell it how light it is, now and then */
+function sendDaylight(dt: number) {
+  daylightT += dt;
+  if (daylightT < 1) return;
+  daylightT = 0;
+  if (Math.abs(sky.dayFactor - daylightSent) < 0.02) return;
+  daylightSent = sky.dayFactor;
+  send({ t: 'daylight', v: daylightSent });
 }
 
 let stormAmt = 0, dustAmt = 0;
@@ -610,6 +629,9 @@ function base64ToBytes(s: string): Uint8Array {
   /** where the flowers stand, as x, y, z triples */
   get flowers() { return decor.spots(2); },
   creatureSim: creatures,
+  /** how many of each animal are drawn: sheep, ducks, lizards, penguins, crabs, fish */
+  get animals() { return animals.counts; },
+  animalView: animals,
   frameIsland,
   look(px: number, py: number, pz: number, tx: number, ty: number, tz: number) {
     rig.setView(px, py, pz, tx, ty, tz);

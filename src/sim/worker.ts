@@ -16,6 +16,7 @@ import { Simulator } from './simulate.ts';
 import { decodeWorld, encodeWorld } from './snapshot.ts';
 import { applyTool } from './tools.ts';
 import { TREE_BURNING, type TreeState } from './trees.ts';
+import type { Animal } from './animals.ts';
 import { World } from './world.ts';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
@@ -150,28 +151,32 @@ function postFrame() {
   const drops = s.liquids.pack();
   const gas = s.gas.pack();
   const trees = s.trees.pack();
+  const animals = s.animals.pack();
   const newChunks = s.physics.newChunks.splice(0, s.physics.newChunks.length);
   const { lights, fire } = lightClusters();
   const events = world.events.splice(0, world.events.length);
   post({
-    t: 'frame', tick: world.tick, bodies, drops, gas, trees, newChunks, events, lights, climate: s.climate.pack(), simTime: world.time,
+    t: 'frame', tick: world.tick, bodies, drops, gas, trees, animals, newChunks, events, lights, climate: s.climate.pack(), simTime: world.time,
     stats: {
       tps, tickMs: tickMsAvg, meshMs: meshMsAvg, liquidMs: liquidMsAvg, physicsMs: physMsAvg,
       awake: s.stats.awake, heated: s.stats.heated, bodies: s.physics.bodies.length, drops: s.liquids.n,
       gas: s.gas.n, fire, flow: s.liquids.activity,
     },
-  }, [bodies.buffer, drops.buffer, gas.buffer, trees.buffer]);
+  }, [bodies.buffer, drops.buffer, gas.buffer, trees.buffer, animals.buffer]);
 }
 
 function extras() {
-  return JSON.stringify({ trees: sim!.trees.list, decor, biome: world.biome, vents: sim!.vents, climate: sim!.climate.save() });
+  return JSON.stringify({ trees: sim!.trees.list, animals: sim!.animals.list, decor, biome: world.biome, vents: sim!.vents, climate: sim!.climate.save() });
 }
 
 /** keepClock: an undo keeps the current time of year and weather (a loaded save brings its own) */
 function restoreExtras(json: string | null, keepClock = false) {
   try {
-    const e = JSON.parse(json || '{}') as { trees?: TreeState[]; decor?: DecorSpec[]; biome?: number; vents?: number[][]; climate?: Partial<ClimateSave> };
+    const e = JSON.parse(json || '{}') as { trees?: TreeState[]; animals?: Animal[]; decor?: DecorSpec[]; biome?: number; vents?: number[][]; climate?: Partial<ClimateSave> };
     sim!.trees.restore(e.trees ?? []);
+    // saves from before the animals arrived get the biome's animals
+    if (e.animals) sim!.animals.restore(e.animals);
+    else if (!keepClock) sim!.animals.populate(e.biome ?? 0);
     decor = e.decor ?? [];
     // older saves have no biome: they were all meadows
     world.setBiome(e.biome ?? 0);
@@ -179,6 +184,7 @@ function restoreExtras(json: string | null, keepClock = false) {
     sim!.climate.restore(e.climate, keepClock);
   } catch {
     sim!.trees.restore([]);
+    sim!.animals.restore([]);
     decor = [];
     sim!.vents = [];
     sim!.climate.restore(undefined, keepClock);
@@ -210,6 +216,7 @@ function flatSlab() {
   }
   world.markAllDirty();
   sim!.trees.set([]);
+  sim!.animals.restore([]);
   sim!.vents = [];
   decor = [];
   sim!.climate.islandReady();
@@ -298,6 +305,7 @@ function handle(msg: ToWorker) {
         decor = isl.decor;
         info = isl;
         warmUp(240);
+        s.animals.populate(world.biome);
         restored = null;
       }
       post({ t: 'progress', p: 0.5, label: 'Shaping the terrain…' });
@@ -315,6 +323,7 @@ function handle(msg: ToWorker) {
       s.vents = isl.vents;
       decor = isl.decor;
       warmUp(240);
+      s.animals.populate(world.biome);
       meshAll('Regenerating…');
       post({ t: 'ready', seed: world.seed, biome: world.biome, info: strip(isl), decor });
       break;
@@ -368,6 +377,9 @@ function handle(msg: ToWorker) {
     }
     case 'climate':
       s.climate.set(msg);
+      break;
+    case 'daylight':
+      s.animals.daylight = msg.v;
       break;
     case 'bench': {
       const t = performance.now();

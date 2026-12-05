@@ -77,6 +77,8 @@ export class Climate {
   /** the lowest height where it's freezing right now */
   snowLine = SY + 8;
   strikes = 0;
+  /** called after every lightning strike (the animals take fright) */
+  onStrike: ((x: number, z: number) => void) | null = null;
   /** rain that went into lakes and holes, put-out fires (for the tests) */
   rained = 0;
   doused = 0;
@@ -469,6 +471,7 @@ export class Climate {
     }
     for (let k = 0; k < 8; k++) this.gas.spawn(GAS_SPARK, x, y + 0.5, z, (r.next() - 0.5) * 9, 3 + r.next() * 5, (r.next() - 0.5) * 9);
     w.event({ t: 'thunder', x, y, z });
+    this.onStrike?.(x, z);
     this.strikes++;
   }
 }

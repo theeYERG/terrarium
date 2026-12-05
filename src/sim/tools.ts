@@ -68,6 +68,7 @@ export function applyTool(sim: Simulator, a: ToolApply): void {
     }
     case 'erase':
     case 'dig': {
+      if (a.tool === 'erase') sim.animals.removeNear(a.x + 0.5, a.y + 0.5, a.z + 0.5, r);
       forBall(a.x + 0.5, a.y + 0.5, a.z + 0.5, r, (i, f) => {
         const cur = w.mat[i];
         if (cur === M.AIR) return;

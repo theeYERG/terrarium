@@ -44,7 +44,8 @@ export type ToMain =
     bodies: Float32Array; // 12 per body
     drops: Float32Array; // 8 per droplet
     gas: Float32Array; // 9 per gas particle
-    trees: Float32Array; // 10 per tree
+    trees: Float32Array; // TREE_STRIDE per tree
+    animals: Float32Array; // ANIMAL_STRIDE per animal
     newChunks: ChunkSpawn[];
     events: SimEvent[];
     lights: number[]; // x,y,z,intensity,fire * n
@@ -72,5 +73,7 @@ export type ToWorker =
   | { t: 'save' }
   | { t: 'load'; data: Uint8Array }
   | { t: 'bench'; ticks: number }
+  /** how light it is (1 day .. 0 night): the animals sleep at night */
+  | { t: 'daylight'; v: number }
   /** weather / season: -1 = automatic; yearLength in seconds */
   | { t: 'climate'; weather?: number; season?: number; yearLength?: number };
