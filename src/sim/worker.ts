@@ -5,7 +5,8 @@
 
 import { BASE_TPS, CHUNKS, CX, CZ, LAYER, SX, SY, SZ } from './constants.ts';
 import { GAS_FIRE } from './gas.ts';
-import { generateIsland, type DecorSpec } from './generate.ts';
+import { DESERT } from './biomes.ts';
+import { generateIsland, type DecorSpec, type IslandInfo } from './generate.ts';
 import { M } from './materials.ts';
 import { meshChunk, type ChunkMesh } from './mesher.ts';
 import { initPhysics } from './physics.ts';
@@ -162,17 +163,21 @@ function postFrame() {
 }
 
 function extras() {
-  return JSON.stringify({ trees: sim!.trees.list, decor });
+  return JSON.stringify({ trees: sim!.trees.list, decor, biome: world.biome, vents: sim!.vents });
 }
 
 function restoreExtras(json: string | null) {
   try {
-    const e = JSON.parse(json || '{}') as { trees?: TreeState[]; decor?: DecorSpec[] };
+    const e = JSON.parse(json || '{}') as { trees?: TreeState[]; decor?: DecorSpec[]; biome?: number; vents?: number[][] };
     sim!.trees.restore(e.trees ?? []);
     decor = e.decor ?? [];
+    // older saves have no biome: they were all meadows
+    world.setBiome(e.biome ?? 0);
+    sim!.vents = e.vents ?? [];
   } catch {
     sim!.trees.restore([]);
     decor = [];
+    sim!.vents = [];
   }
 }
 
@@ -184,6 +189,7 @@ function pushUndo() {
 
 function flatSlab() {
   world.clear();
+  const desert = world.biome === DESERT;
   const cx = SX / 2, cz = SZ / 2;
   for (let z = 0; z < SZ; z++) for (let x = 0; x < SX; x++) {
     const d = Math.hypot(x - cx, z - cz);
@@ -194,12 +200,13 @@ function flatSlab() {
       const f = Math.max(0, Math.min(1, 0.5 + Math.min(top - (y + 0.5), (y + 0.5) - bottom)));
       if (f < 0.06) continue;
       const i = x + z * SX + y * LAYER;
-      world.mat[i] = y >= 32 ? M.GRASS : y >= 30 ? M.DIRT : M.STONE;
+      world.mat[i] = desert ? (y >= 31 ? M.SAND : M.SANDSTONE) : y >= 32 ? M.GRASS : y >= 30 ? M.DIRT : M.STONE;
       world.fill[i] = Math.round(f * 255);
     }
   }
   world.markAllDirty();
   sim!.trees.set([]);
+  sim!.vents = [];
   decor = [];
 }
 
@@ -279,8 +286,9 @@ function handle(msg: ToWorker) {
       let info = null;
       if (restored !== null) restoreExtras(restored);
       else {
-        const isl = generateIsland(world, msg.seed);
+        const isl = generateIsland(world, msg.seed, msg.biome);
         s.trees.set(isl.trees);
+        s.vents = isl.vents;
         decor = isl.decor;
         info = isl;
         warmUp(240);
@@ -289,25 +297,26 @@ function handle(msg: ToWorker) {
       post({ t: 'progress', p: 0.5, label: 'Shaping the terrain…' });
       meshAll('Shaping the terrain…');
       ready = true;
-      post({ t: 'ready', seed: world.seed, info: info ? strip(info) : null, decor });
+      post({ t: 'ready', seed: world.seed, biome: world.biome, info: info ? strip(info) : null, decor });
       break;
     }
     case 'regen': {
       pushUndo();
       s.resetDynamics();
-      const isl = generateIsland(world, msg.seed);
+      const isl = generateIsland(world, msg.seed, msg.biome);
       s.trees.set(isl.trees);
+      s.vents = isl.vents;
       decor = isl.decor;
       warmUp(240);
       meshAll('Regenerating…');
-      post({ t: 'ready', seed: world.seed, info: strip(isl), decor });
+      post({ t: 'ready', seed: world.seed, biome: world.biome, info: strip(isl), decor });
       break;
     }
     case 'clear':
       pushUndo();
       s.resetDynamics();
       flatSlab();
-      post({ t: 'ready', seed: world.seed, info: null, decor });
+      post({ t: 'ready', seed: world.seed, biome: world.biome, info: null, decor });
       break;
     case 'tool':
       tools.push(msg.a);
@@ -321,7 +330,7 @@ function handle(msg: ToWorker) {
         restoreExtras(restore(snap));
         resetAfterJump();
         meshDirty(400); // show the restored chunks right away
-        post({ t: 'ready', seed: world.seed, info: null, decor });
+        post({ t: 'ready', seed: world.seed, biome: world.biome, info: null, decor });
         post({ t: 'toast', text: `Undo (${undo.length} left)` });
       } else post({ t: 'toast', text: 'Nothing to undo' });
       post({ t: 'undoState', depth: undo.length });
@@ -347,7 +356,7 @@ function handle(msg: ToWorker) {
       pushUndo();
       const ex = restore(msg.data);
       if (ex === null) post({ t: 'toast', text: 'Save file is damaged' });
-      else { restoreExtras(ex); resetAfterJump(); meshDirty(400); post({ t: 'ready', seed: world.seed, info: null, decor }); }
+      else { restoreExtras(ex); resetAfterJump(); meshDirty(400); post({ t: 'ready', seed: world.seed, biome: world.biome, info: null, decor }); }
       break;
     }
     case 'bench': {
@@ -359,8 +368,8 @@ function handle(msg: ToWorker) {
   }
 }
 
-function strip(i: { center: number[]; lake: number[]; mountain: number[]; waterfall: number[]; cave: number[] }) {
-  return { center: i.center, lake: i.lake, mountain: i.mountain, waterfall: i.waterfall, cave: i.cave };
+function strip(i: IslandInfo) {
+  return { biome: i.biome, vents: i.vents, center: i.center, lake: i.lake, mountain: i.mountain, waterfall: i.waterfall, cave: i.cave };
 }
 
 ctx.onmessage = (ev: MessageEvent<ToWorker>) => {

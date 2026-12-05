@@ -16,6 +16,14 @@ const C = (h: number) => new THREE.Color(h);
 const DAY_TOP = C(0x78b4ec), DAY_HOR = C(0xd4ebf7);
 const SET_TOP = C(0x6a6aa8), SET_HOR = C(0xf7a98a);
 const NIGHT_TOP = C(0x0b1030), NIGHT_HOR = C(0x2a2f5a);
+/** the daytime sky of each biome: top, horizon */
+const BIOME_SKY: [number, number][] = [
+  [0x78b4ec, 0xd4ebf7], // meadow
+  [0x80b0dc, 0xf0dcb6], // desert: warm, dusty horizon
+  [0x95badb, 0xe8eff4], // tundra: pale and cold
+  [0x7d8ea8, 0xd8c2b2], // volcanic: smoky, ashy
+  [0x4ea8f2, 0xc8f2f0], // tropical: deep blue, bright
+];
 
 export class SkyRig {
   group = new THREE.Group();
@@ -35,6 +43,18 @@ export class SkyRig {
   private clouds: THREE.Sprite[] = [];
   private center: THREE.Vector3;
   fogColor = new THREE.Color();
+  private dayTop = DAY_TOP.clone();
+  private dayHor = DAY_HOR.clone();
+  private wantTop = DAY_TOP.clone();
+  private wantHor = DAY_HOR.clone();
+
+  /** tint the daytime sky for a biome (fades over a second or so unless snap) */
+  setBiome(b: number, snap = false) {
+    const [t, h] = BIOME_SKY[b] ?? BIOME_SKY[0];
+    this.wantTop.set(t);
+    this.wantHor.set(h);
+    if (snap) { this.dayTop.copy(this.wantTop); this.dayHor.copy(this.wantHor); }
+  }
 
   constructor(scene: THREE.Scene, center: THREE.Vector3) {
     this.center = center.clone();
@@ -164,8 +184,10 @@ export class SkyRig {
     const dusk = Math.max(0, 1 - Math.abs(elev) / 0.32) * smooth(-0.3, 0.0, elev);
     this.dayFactor = day;
 
-    const top = lerpColor(lerpColor(NIGHT_TOP, DAY_TOP, day), SET_TOP, dusk * 0.6);
-    const hor = lerpColor(lerpColor(NIGHT_HOR, DAY_HOR, day), SET_HOR, dusk * 0.85);
+    this.dayTop.lerp(this.wantTop, Math.min(1, dt * 1.2));
+    this.dayHor.lerp(this.wantHor, Math.min(1, dt * 1.2));
+    const top = lerpColor(lerpColor(NIGHT_TOP, this.dayTop, day), SET_TOP, dusk * 0.6);
+    const hor = lerpColor(lerpColor(NIGHT_HOR, this.dayHor, day), SET_HOR, dusk * 0.85);
     // below the horizon: a soft pastel blue that warms toward the horizon
     const bot = lerpColor(lerpColor(hor, top, 0.5), C(0xa9d2f4), 0.6 * day);
     const sunCol = lerpColor(C(0xffb070), C(0xfff2dc), smooth(0.0, 0.4, elev));

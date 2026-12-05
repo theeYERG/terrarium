@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { DecorSpec } from '../sim/generate.ts';
-import { M } from '../sim/materials.ts';
+import { M, State, T_STATE } from '../sim/materials.ts';
 import { mulberry32 } from '../sim/noise.ts';
 import type { TerrainManager } from './terrain.ts';
 
@@ -47,6 +47,136 @@ function stripToPosColor(g: THREE.BufferGeometry) {
   return g;
 }
 
+// tree kinds from the island generator (src/sim/generate.ts): 0 oak, 1 pine, 2 round, 3 palm, 4 cactus, 5 dead
+const PALM = 3, CACTUS = 4, DEAD = 5;
+
+/** a tapered cylinder from a to b (radius r0 at a, r1 at b) */
+function limb(a: THREE.Vector3, b: THREE.Vector3, r0: number, r1: number, sides = 6) {
+  const d = new THREE.Vector3().subVectors(b, a);
+  const len = d.length();
+  const g = new THREE.CylinderGeometry(r1, r0, len, sides, 1);
+  g.translate(0, len / 2, 0);
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()));
+  g.translate(a.x, a.y, a.z);
+  return stripToPosColor(ni(g));
+}
+
+/** a rounded cap (half a low poly sphere) */
+function dome(at: THREE.Vector3, r: number) {
+  const g = new THREE.SphereGeometry(r, 8, 3, 0, Math.PI * 2, 0, Math.PI / 2);
+  g.translate(at.x, at.y, at.z);
+  return stripToPosColor(ni(g));
+}
+
+/** one palm frond: a leaf that arches out from the top and droops at the tip */
+function frond(len: number, width: number, droop: number, angle: number, at: THREE.Vector3) {
+  const st = [[0, 0.03], [0.22, width * 0.75], [0.5, width], [0.78, width * 0.6], [1, 0.02]];
+  const pt = (t: number, side: number, hw: number) => [t * len, len * 0.28 * t - droop * t * t + (side === 0 ? 0.05 : -0.04), side * hw];
+  const pos: number[] = [];
+  for (let i = 0; i < st.length - 1; i++) {
+    const [t0, w0] = st[i], [t1, w1] = st[i + 1];
+    const c0 = pt(t0, 0, 0), c1 = pt(t1, 0, 0);
+    const l0 = pt(t0, 1, w0), l1 = pt(t1, 1, w1), r0 = pt(t0, -1, w0), r1 = pt(t1, -1, w1);
+    pos.push(...c0, ...l0, ...l1, ...c0, ...l1, ...c1, ...c0, ...c1, ...r1, ...c0, ...r1, ...r0);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.rotateY(angle);
+  g.translate(at.x, at.y, at.z);
+  return g;
+}
+
+/** palm: a curved, ringed trunk leaning to one side, drooping fronds and a few coconuts */
+function palmTree(h: number, rnd: () => number) {
+  const segs = 7;
+  const lean = 0.8 + rnd() * 1.5;
+  const pts: THREE.Vector3[] = [];
+  for (let k = 0; k <= segs; k++) {
+    const f = k / segs;
+    pts.push(new THREE.Vector3(lean * f * f, -0.3 + f * (h * 0.86 + 0.3), 0));
+  }
+  const bark = new THREE.Color(0x9c7a52);
+  const trunkParts: THREE.BufferGeometry[] = [];
+  for (let k = 0; k < segs; k++) {
+    const r0 = 0.3 - 0.11 * (k / segs), r1 = 0.3 - 0.11 * ((k + 1) / segs);
+    // each ring flares a little at its base
+    trunkParts.push(paint(limb(pts[k], pts[k + 1], r0 * 1.1, r1 * 0.9, 6), bark.clone().multiplyScalar(k % 2 ? 0.86 : 1), 0.1, rnd));
+  }
+  const top = pts[segs];
+  const leaf = new THREE.Color(0x5cae4a);
+  const crownParts: THREE.BufferGeometry[] = [];
+  const fronds = 7 + Math.floor(rnd() * 3);
+  for (let k = 0; k < fronds; k++) {
+    const a = (k / fronds) * Math.PI * 2 + rnd() * 0.45;
+    const len = h * (0.4 + rnd() * 0.12);
+    crownParts.push(paint(frond(len, 0.3 + rnd() * 0.1, len * (0.45 + rnd() * 0.25), a, top), leaf, 0.2, rnd));
+  }
+  const nuts = 2 + Math.floor(rnd() * 3);
+  for (let k = 0; k < nuts; k++) {
+    const a = rnd() * Math.PI * 2;
+    const g = new THREE.IcosahedronGeometry(0.19, 0);
+    g.translate(top.x + Math.cos(a) * 0.26, top.y - 0.22, top.z + Math.sin(a) * 0.26);
+    crownParts.push(paint(stripToPosColor(ni(g)), new THREE.Color(0x6b4a2a), 0.15, rnd));
+  }
+  return { crownG: mergeGeometries(crownParts, false)!, trunkG: mergeGeometries(trunkParts, false)! };
+}
+
+/** cactus: a ribbed column with a rounded top and one to three arms (sometimes a pink flower) */
+function cactusTree(h: number, rnd: () => number) {
+  const green = new THREE.Color(0x5f9e4c);
+  const r = 0.34 + h * 0.035;
+  const parts: THREE.BufferGeometry[] = [];
+  const add = (g: THREE.BufferGeometry, c = green) => parts.push(paint(g, c, 0.12, rnd));
+  const bodyTop = new THREE.Vector3(0, h - r * 0.6, 0);
+  add(limb(new THREE.Vector3(0, 0.1, 0), bodyTop, r, r * 0.97, 8));
+  add(dome(bodyTop, r * 0.97));
+  const arms = 1 + Math.floor(rnd() * 2.4);
+  let a = rnd() * Math.PI * 2;
+  for (let k = 0; k < arms; k++) {
+    a += Math.PI * (0.7 + rnd() * 0.6);
+    const y0 = h * (0.3 + rnd() * 0.25);
+    const out = r + 0.35 + rnd() * 0.25;
+    const ar = r * 0.6;
+    const dx = Math.cos(a), dz = Math.sin(a);
+    const elbow = new THREE.Vector3(dx * out, y0 + 0.15, dz * out);
+    add(limb(new THREE.Vector3(dx * r * 0.4, y0, dz * r * 0.4), elbow, ar, ar, 7));
+    const tip = new THREE.Vector3(elbow.x, y0 + 0.6 + rnd() * h * 0.3, elbow.z);
+    add(limb(elbow, tip, ar, ar * 0.97, 7));
+    add(dome(tip, ar * 0.97));
+  }
+  if (rnd() < 0.5) {
+    const f = new THREE.IcosahedronGeometry(0.14, 0);
+    f.translate(0, bodyTop.y + r * 0.9, 0);
+    add(stripToPosColor(ni(f)), new THREE.Color(0xff7aa8));
+  }
+  // the trunk is just a short stub: all a cactus leaves behind when it burns
+  const trunkG = paint(limb(new THREE.Vector3(0, -0.3, 0), new THREE.Vector3(0, 0.3, 0), r * 0.92, r * 0.92, 8), green.clone().multiplyScalar(0.8), 0.1, rnd);
+  return { crownG: mergeGeometries(parts, false)!, trunkG };
+}
+
+/** dead tree: a grey, bare trunk with crooked branches and twigs */
+function deadTree(h: number, rnd: () => number) {
+  const bark = new THREE.Color(0x6b5a4a);
+  const trunkH = h * 0.62;
+  const base = new THREE.Vector3(0, -0.3, 0), top = new THREE.Vector3((rnd() - 0.5) * 0.4, trunkH, (rnd() - 0.5) * 0.4);
+  const trunkG = paint(limb(base, top, 0.2 + h * 0.02, 0.08, 6), bark, 0.18, rnd);
+  const parts: THREE.BufferGeometry[] = [];
+  const branches = 4 + Math.floor(rnd() * 3);
+  for (let k = 0; k < branches; k++) {
+    const a = (k / branches) * Math.PI * 2 + rnd() * 0.8;
+    const from = new THREE.Vector3().lerpVectors(base, top, 0.5 + 0.48 * (k / branches));
+    const len = h * (0.22 + rnd() * 0.18);
+    const to = new THREE.Vector3(from.x + Math.cos(a) * len, from.y + len * (0.45 + rnd() * 0.7), from.z + Math.sin(a) * len);
+    parts.push(paint(limb(from, to, 0.085, 0.035, 5), bark, 0.2, rnd));
+    if (rnd() < 0.75) {
+      const b = a + (rnd() - 0.5) * 1.6;
+      const twig = new THREE.Vector3(to.x + Math.cos(b) * len * 0.45, to.y + len * (0.2 + rnd() * 0.3), to.z + Math.sin(b) * len * 0.45);
+      parts.push(paint(limb(to, twig, 0.035, 0.015, 4), bark.clone().multiplyScalar(0.9), 0.2, rnd));
+    }
+  }
+  return { crownG: mergeGeometries(parts, false)!, trunkG };
+}
+
 interface TreeView {
   id: number;
   group: THREE.Group;
@@ -85,6 +215,28 @@ export class TreeRenderer {
 
   private build(id: number, kind: number, h: number, seed: number, x: number, y: number, z: number): TreeView {
     const rnd = mulberry32(seed);
+    let crownG: THREE.BufferGeometry, trunkG: THREE.BufferGeometry;
+    if (kind === PALM || kind === CACTUS || kind === DEAD) {
+      ({ crownG, trunkG } = kind === PALM ? palmTree(h, rnd) : kind === CACTUS ? cactusTree(h, rnd) : deadTree(h, rnd));
+    } else {
+      ({ crownG, trunkG } = this.classic(kind, h, rnd));
+    }
+    // palm fronds are single sheets: draw both sides
+    const crownMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9, side: kind === PALM ? THREE.DoubleSide : THREE.FrontSide });
+    const trunkMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 });
+    const crown = new THREE.Mesh(crownG, crownMat);
+    const trunk = new THREE.Mesh(trunkG, trunkMat);
+    for (const m of [crown, trunk]) { m.castShadow = true; m.receiveShadow = true; }
+    const group = new THREE.Group();
+    group.add(trunk, crown);
+    group.position.set(x, y, z);
+    group.rotation.y = rnd() * Math.PI * 2;
+    this.group.add(group);
+    return { id, group, crown, trunk, crownMat, trunkMat, seed, kind, h, base: new THREE.Vector3(x, y, z), state: 0, burn: 0, onFire: false, vanish: 0 };
+  }
+
+  /** the v2 trees: oak (0), pine (1) and round (2) */
+  private classic(kind: number, h: number, rnd: () => number) {
     const crownParts: THREE.BufferGeometry[] = [];
     let trunkH = h * 0.55;
     const leaf = new THREE.Color(kind === 1 ? 0x4f9a58 : kind === 2 ? 0x9bd06a : 0x6cb556);
@@ -123,17 +275,7 @@ export class TreeRenderer {
     let trunkG: THREE.BufferGeometry = new THREE.CylinderGeometry(0.16 + h * 0.012, 0.26 + h * 0.02, trunkH + 0.4, 6, 1);
     trunkG.translate(0, (trunkH + 0.4) / 2 - 0.3, 0);
     trunkG = paint(stripToPosColor(ni(trunkG)), new THREE.Color(kind === 2 ? 0xd8d0c0 : 0x7a5235), 0.2, rnd);
-    const crownMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9 });
-    const trunkMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 });
-    const crown = new THREE.Mesh(crownG, crownMat);
-    const trunk = new THREE.Mesh(trunkG, trunkMat);
-    for (const m of [crown, trunk]) { m.castShadow = true; m.receiveShadow = true; }
-    const group = new THREE.Group();
-    group.add(trunk, crown);
-    group.position.set(x, y, z);
-    group.rotation.y = rnd() * Math.PI * 2;
-    this.group.add(group);
-    return { id, group, crown, trunk, crownMat, trunkMat, seed, kind, h, base: new THREE.Vector3(x, y, z), state: 0, burn: 0, onFire: false, vanish: 0 };
+    return { crownG, trunkG };
   }
 
   /** id, state, burn, onFire, x, y, z, kind, h, seed per tree */
@@ -171,7 +313,9 @@ export class TreeRenderer {
         }
       } else {
         // a gentle sway from the wind, stronger at the top
-        const s = Math.sin(time * 0.9 + t.seed) * 0.025 + Math.sin(time * 2.1 + t.seed * 2) * 0.008;
+        // (cacti are stiff, bare branches barely move, palm fronds swing the most)
+        const amp = t.kind === CACTUS ? 0 : t.kind === DEAD ? 0.35 : t.kind === PALM ? 1.5 : 1;
+        const s = (Math.sin(time * 0.9 + t.seed) * 0.025 + Math.sin(time * 2.1 + t.seed * 2) * 0.008) * amp;
         t.crown.rotation.set(s, 0, s * 0.7);
       }
       // charring: colours fade toward charcoal, the crown shrinks away as it burns
@@ -199,13 +343,22 @@ export class TreeRenderer {
 
 // ───────────────────────────── decorations ─────────────────────────────
 
-const FLOWER_COLORS = [0xf7e36a, 0xf08ab0, 0xffffff, 0xa98af0];
+// colours by variant (see DecorSpec in src/sim/generate.ts)
+const ROCK_COLORS = [0x9aa0a6, 0x8a8f96, 0xb4aa98, 0xd6b07a, 0x4b4744, 0xf2907f, 0xf6bd6a, 0xd6eef8];
+const TUFT_COLORS = [0x86c95c, 0x74b84f, 0x96d468, 0xcdb46c, 0xb89c58, 0x3e9e44];
+const FLOWER_COLORS = [0xf7e36a, 0xf08ab0, 0xffffff, 0xa98af0, 0xff8a4c, 0x6fcdf0];
+const BUSH_COLORS = [0x5fa84c, 0x6fb757, 0xa39c5c, 0x3a8f3e, 0xe9f1f5];
+/** dry tufts grow on sand, dirt, ash and sandstone too */
+const DRY_GROUND = new Set<number>([M.GRASS, M.DIRT, M.SAND, M.ASH, M.SANDSTONE]);
 
 export class DecorRenderer {
   private meshes: THREE.InstancedMesh[] = [];
   private specs: DecorSpec[] = [];
   private scale = new Float32Array(0);
   private alive = new Uint8Array(0);
+  /** how the ground looked when the decoration first appeared: fill under it, fill over it (-1 = not seen yet) */
+  private baseFill = new Int16Array(0);
+  private baseAbove = new Int16Array(0);
   private dummy = new THREE.Object3D();
   private checkT = 0;
   private dirty = true;
@@ -257,10 +410,19 @@ export class DecorRenderer {
     }
   }
 
+  /** [still standing, total] (for the tests) */
+  get aliveCount(): [number, number] {
+    let n = 0;
+    for (let k = 0; k < this.alive.length; k++) n += this.alive[k];
+    return [n, this.alive.length];
+  }
+
   set(specs: DecorSpec[]) {
     this.specs = specs;
     this.scale = new Float32Array(specs.length).fill(1);
     this.alive = new Uint8Array(specs.length).fill(1);
+    this.baseFill = new Int16Array(specs.length).fill(-1);
+    this.baseAbove = new Int16Array(specs.length).fill(-1);
     this.dirty = true;
   }
 
@@ -275,10 +437,17 @@ export class DecorRenderer {
         const gx = s.cell & 127, gz = (s.cell >> 7) & 127, gy = s.cell >> 14;
         const ground = t.matAt(gx, gy, gz);
         const fill = t.fillAt(gx, gy, gz);
-        const above = t.matAt(Math.floor(s.x), Math.floor(s.y + 0.4), Math.floor(s.z));
-        let ok = ground !== M.AIR && fill >= 96 && (above === M.AIR || t.fillAt(Math.floor(s.x), Math.floor(s.y + 0.4), Math.floor(s.z)) < 110);
-        if (above === M.WATER || above === M.LAVA || above === M.OIL || above === M.ACID) ok = false;
-        if ((s.k === 1 || s.k === 2) && ground !== M.GRASS) ok = false;
+        const ax = Math.floor(s.x), ay = Math.floor(s.y + 0.4), az = Math.floor(s.z);
+        const own = ax === gx && ay === gy && az === gz;
+        const above = own ? M.AIR : t.matAt(ax, ay, az);
+        const aboveFill = own || above === M.AIR ? 0 : t.fillAt(ax, ay, az);
+        // compare with how it was at the start: soft fractional ground is fine, losing it
+        // (dug, blasted, burnt) or getting buried or flooded is not
+        if (this.baseFill[k] < 0) { this.baseFill[k] = fill; this.baseAbove[k] = aboveFill; }
+        let ok = ground !== M.AIR && fill >= this.baseFill[k] * 0.6 && (above === M.AIR || aboveFill <= this.baseAbove[k] + 70);
+        if (T_STATE[above] === State.LIQUID) ok = false;
+        if (s.k === 2 && ground !== M.GRASS) ok = false;
+        if (s.k === 1 && ((s.v === 3 || s.v === 4) ? !DRY_GROUND.has(ground) : ground !== M.GRASS)) ok = false;
         if (!ok) { this.alive[k] = 0; this.dirty = true; }
       }
     }
@@ -305,10 +474,10 @@ export class DecorRenderer {
       const im = this.meshes[s.k];
       const n = counts[s.k]++;
       im.setMatrixAt(n, this.dummy.matrix);
-      if (s.k === 0) c.set([0x9aa0a6, 0x8a8f96, 0xb4aa98][s.v % 3]);
-      else if (s.k === 1) c.set([0x86c95c, 0x74b84f, 0x96d468][s.v % 3]);
-      else if (s.k === 2) c.set(FLOWER_COLORS[s.v % 4]);
-      else c.set([0x5fa84c, 0x6fb757][s.v % 2]);
+      if (s.k === 0) c.set(ROCK_COLORS[s.v % ROCK_COLORS.length]);
+      else if (s.k === 1) c.set(TUFT_COLORS[s.v % TUFT_COLORS.length]);
+      else if (s.k === 2) c.set(FLOWER_COLORS[s.v % FLOWER_COLORS.length]);
+      else c.set(BUSH_COLORS[s.v % BUSH_COLORS.length]);
       im.setColorAt(n, c);
     }
     this.meshes.forEach((im, k) => {

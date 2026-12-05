@@ -262,7 +262,13 @@ export class Physics {
       const v = body.linvel(), av = body.angvel();
       const speed = Math.hypot(v.x, v.y, v.z), spin = Math.hypot(av.x, av.y, av.z);
       const restV = b.kind === KIND_CHUNK || b.kind === KIND_TREE ? 0.35 : 0.5;
-      if (body.isSleeping() || (speed < restV && spin < 1.2)) b.still += dt; else b.still = 0;
+      let resting = body.isSleeping() || (speed < restV && spin < 1.2);
+      // sinking slowly through water isn't resting: setting it into the grid mid-lake would
+      // leave it unsupported, so it would break off and fall again, over and over
+      if (resting && v.y < -0.03 && p.x >= 0 && p.z >= 0 && p.y >= 0 && p.x < SX && p.z < SZ && p.y < SY) {
+        if (T_STATE[w.mat[Math.floor(p.x) + Math.floor(p.z) * SX + Math.floor(p.y) * LAYER]] === State.LIQUID) resting = false;
+      }
+      if (resting) b.still += dt; else b.still = 0;
       const settle = b.kind === KIND_GRAIN ? 0.2 : b.kind === KIND_ROCK ? 0.35 : 0.9;
       // things that never quite stop (rolling forever, stuck in a liquid) merge anyway eventually
       const tooOld = b.kind === KIND_GRAIN ? 8 : b.kind === KIND_ROCK ? 10 : 20;

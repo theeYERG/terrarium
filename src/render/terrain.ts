@@ -12,7 +12,23 @@ export const terrainUniforms = {
   uSimTime: { value: 0 },
   uTime: { value: 0 },
   uNight: { value: 0 },
+  uWaterShallow: { value: new THREE.Vector3(0.12, 0.48, 0.5) },
+  uWaterDeep: { value: new THREE.Vector3(0.02, 0.17, 0.33) },
 };
+
+/** water colour per biome (linear): shallow, deep */
+const WATER: [number, number, number][][] = [
+  [[0.12, 0.48, 0.5], [0.02, 0.17, 0.33]], // meadow
+  [[0.1, 0.5, 0.44], [0.02, 0.2, 0.3]], // desert oasis: green-teal
+  [[0.17, 0.42, 0.52], [0.03, 0.13, 0.27]], // tundra: cold grey-blue
+  [[0.15, 0.5, 0.38], [0.03, 0.19, 0.22]], // volcanic hot spring: mineral green
+  [[0.04, 0.62, 0.56], [0.0, 0.25, 0.42]], // tropical lagoon: turquoise
+];
+export function setWaterBiome(b: number) {
+  const [s, d] = WATER[b] ?? WATER[0];
+  terrainUniforms.uWaterShallow.value.set(...s);
+  terrainUniforms.uWaterDeep.value.set(...d);
+}
 
 function makeTerrainMaterial() {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93, metalness: 0, envMapIntensity: 0.3 });
@@ -69,6 +85,8 @@ function makeLiquidMaterial() {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = terrainUniforms.uTime;
     sh.uniforms.uNight = terrainUniforms.uNight;
+    sh.uniforms.uWaterShallow = terrainUniforms.uWaterShallow;
+    sh.uniforms.uWaterDeep = terrainUniforms.uWaterDeep;
     sh.vertexShader = /* glsl */ `
       attribute vec4 aAux;
       uniform float uTime;
@@ -89,6 +107,8 @@ function makeLiquidMaterial() {
     sh.fragmentShader = /* glsl */ `
       uniform float uTime;
       uniform float uNight;
+      uniform vec3 uWaterShallow;
+      uniform vec3 uWaterDeep;
       varying vec4 vLiq;
       varying vec3 vWPos;
       float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -122,7 +142,7 @@ function makeLiquidMaterial() {
           alpha = 0.78;
         } else {                                // water
           // (linear colours) turquoise shallows -> teal -> deep blue
-          col = mix(vec3(0.12, 0.48, 0.5), vec3(0.02, 0.17, 0.33), smoothstep(0.0, 0.45, depth));
+          col = mix(uWaterShallow, uWaterDeep, smoothstep(0.0, 0.45, depth));
           col = mix(col, vec3(0.006, 0.06, 0.17), smoothstep(0.45, 1.0, depth));
           alpha = mix(0.55, 0.93, smoothstep(0.0, 0.6, depth));
         }

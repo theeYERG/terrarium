@@ -3,9 +3,9 @@
 // attached to the island, so it breaks loose and falls as debris.
 
 import { LAYER, SX, SY, SZ, VOLUME } from './constants.ts';
-import { M, T_STRUCT } from './materials.ts';
+import { M, State, T_STATE, T_STRUCT } from './materials.ts';
 import type { Physics } from './physics.ts';
-import { F_SOURCE, type World } from './world.ts';
+import { F_SOURCE, SOLID_FILL, type World } from './world.ts';
 
 const CAP = 14000;
 const MAX_CHUNK = 1800; // bigger loose pieces stay put (too heavy for the physics budget)
@@ -68,6 +68,9 @@ export class Structure {
         const x = i & 127, z = (i >> 7) & 127, y = i >> 14;
         // permanent sources (the lava pocket rim etc.) count as bedrock
         if (w.flags[i] & F_SOURCE) { anchored = true; break; }
+        // resting on settled sand or gravel is standing on the ground too (otherwise a rock on a
+        // sandy lake bed would break loose, land, set, and break loose again forever)
+        if (y > 0 && T_STATE[mat[i - LAYER]] === State.POWDER && w.fill[i - LAYER] >= SOLID_FILL) { anchored = true; break; }
         for (let k = 0; k < 6; k++) {
           let n: number;
           if (k === 0) { if (x === 0) continue; n = i - 1; }

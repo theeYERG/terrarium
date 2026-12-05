@@ -1,6 +1,7 @@
 // Vanilla DOM UI: glass toolbar, material palette, top bar, settings, help, tooltips,
 // inspect panel, toasts and keyboard shortcuts.
 
+import { BIOME_INFO, BIOMES } from '../sim/biomes.ts';
 import { M, MATERIALS, PALETTE, STATE_NAMES } from '../sim/materials.ts';
 import type { ToolName } from '../sim/protocol.ts';
 import { ICONS } from './icons.ts';
@@ -13,7 +14,8 @@ export interface UIActions {
   cycleSpeed(dir: number): void;
   step(): void;
   undo(): void;
-  regen(seed: number | null): void;
+  /** a new island: null seed = random; biome omitted = keep the current one */
+  regen(seed: number | null, biome?: number): void;
   clear(): void;
   save(): void;
   load(): void;
@@ -62,6 +64,10 @@ export class UI {
   private help!: HTMLElement;
   private seedLabel!: HTMLElement;
   private seedInput!: HTMLInputElement;
+  private biomeChips: HTMLButtonElement[] = [];
+  private biomeDesc!: HTMLElement;
+  private seed = 0;
+  private biome = 0;
   timeSlider!: HTMLInputElement;
   private tipTarget: HTMLElement | null = null;
 
@@ -183,8 +189,10 @@ export class UI {
     this.settings.className = 'glass pop hidden';
     this.settings.innerHTML = `
       <h3>New island</h3>
+      <div class="biomes">${BIOME_INFO.map((b, i) => `<button class="chip" data-b="${i}" style="--c:${b.color}">${b.name}</button>`).join('')}</div>
+      <div class="biome-desc"></div>
       <div class="seedrow"><input type="text" id="seed" placeholder="seed" spellcheck="false"><button class="btn primary" id="go">Generate</button></div>
-      <div class="seedrow"><button class="btn" id="rand" style="flex:1">Random seed</button></div>
+      <div class="seedrow"><button class="btn" id="rand" style="flex:1">Random seed</button><button class="btn" id="share" title="Copy a link to this island">Copy link</button></div>
       <h3 style="margin-top:16px">World</h3>
       <label class="row">Day / night cycle <input type="checkbox" id="cyc" checked></label>
       <label class="row">Time of day <input type="range" id="tod" min="0" max="1" step="0.001"></label>
@@ -203,6 +211,23 @@ export class UI {
     this.settings.querySelector('#go')!.addEventListener('click', go);
     this.seedInput.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') go(); });
     this.settings.querySelector('#rand')!.addEventListener('click', () => { this.a.regen(null); this.settings.classList.add('hidden'); });
+    // biome chips: raise the same seed again as a different kind of island
+    this.biomeDesc = this.settings.querySelector('.biome-desc')!;
+    this.biomeChips = [...this.settings.querySelectorAll<HTMLButtonElement>('.chip')];
+    for (const chip of this.biomeChips) {
+      const b = parseInt(chip.dataset.b!, 10);
+      chip.addEventListener('mouseenter', () => { this.biomeDesc.textContent = BIOME_INFO[b].desc; });
+      chip.addEventListener('mouseleave', () => { this.biomeDesc.textContent = BIOME_INFO[this.biome].desc; });
+      chip.addEventListener('click', () => {
+        const v = this.seedInput.value.trim();
+        this.a.regen(v ? seedFromString(v) : this.seed, b);
+        this.settings.classList.add('hidden');
+      });
+    }
+    this.settings.querySelector('#share')!.addEventListener('click', () => {
+      const link = `${location.origin}${location.pathname}?seed=${this.seed}&biome=${BIOMES[this.biome]}`;
+      navigator.clipboard?.writeText(link).then(() => this.toast('Link copied: send it to a friend'), () => this.toast(link));
+    });
     const chk = (id: string, fn: (v: boolean) => void) => {
       const el = this.settings.querySelector<HTMLInputElement>('#' + id)!;
       el.addEventListener('change', () => fn(el.checked));
@@ -242,6 +267,7 @@ export class UI {
         ${row('<kbd>-</kbd> / <kbd>=</kbd>', 'Simulation speed')}
         ${row('<kbd>Ctrl</kbd>+<kbd>Z</kbd>', 'Undo (20 steps)')}
         ${row('<kbd>R</kbd>', 'New island')}
+        ${row('<kbd>Shift</kbd> <kbd>R</kbd>', 'Surprise island (random biome)')}
         ${row('<kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>L</kbd>', 'Save / load')}
         ${row('<kbd>K</kbd>', 'Screenshot')}
         ${row('<kbd>V</kbd>', 'Cinematic camera')}
@@ -294,7 +320,7 @@ export class UI {
         case 'i': this.a.setTool('inspect'); break;
         case ' ': e.preventDefault(); this.a.togglePause(); break;
         case 'n': this.a.step(); break;
-        case 'r': this.a.regen(null); break;
+        case 'r': this.a.regen(null, e.shiftKey ? Math.floor(Math.random() * BIOMES.length) : undefined); break;
         case 'f': this.a.toggleFps(); break;
         case 'm': this.a.toggleMute(); break;
         case 'k': this.a.screenshot(); break;
@@ -384,8 +410,15 @@ export class UI {
     this.fpsBtn.classList.toggle('on', on);
   }
   setSeed(seed: number) {
-    this.seedLabel.textContent = `seed ${seed}`;
+    this.seed = seed;
+    this.seedLabel.textContent = `${BIOME_INFO[this.biome].name} · seed ${seed}`;
     this.seedInput.value = String(seed);
+  }
+  setBiome(b: number) {
+    this.biome = b;
+    this.biomeChips.forEach((c, i) => c.classList.toggle('on', i === b));
+    if (this.biomeDesc) this.biomeDesc.textContent = BIOME_INFO[b].desc;
+    this.seedLabel.textContent = `${BIOME_INFO[b].name} · seed ${this.seed}`;
   }
   setStats(html: string) {
     if (!this.stats.classList.contains('hidden')) this.stats.innerHTML = html;

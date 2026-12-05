@@ -16,6 +16,9 @@ export interface ToolApply {
 }
 
 export interface IslandMsgInfo {
+  biome: number;
+  /** smoke / steam vents: x, y, z, type (0 smoke, 1 steam) */
+  vents: number[][];
   center: number[];
   lake: number[];
   mountain: number[];
@@ -30,7 +33,7 @@ export interface FrameStats {
 
 export type ToMain =
   | { t: 'progress'; p: number; label: string }
-  | { t: 'ready'; seed: number; info: IslandMsgInfo | null; decor: DecorSpec[] }
+  | { t: 'ready'; seed: number; biome: number; info: IslandMsgInfo | null; decor: DecorSpec[] }
   | { t: 'chunks'; list: ChunkMesh[]; full: boolean }
   | {
     t: 'frame';
@@ -51,8 +54,8 @@ export type ToMain =
   | { t: 'toast'; text: string };
 
 export type ToWorker =
-  | { t: 'init'; seed: number; save?: Uint8Array | null }
-  | { t: 'regen'; seed: number }
+  | { t: 'init'; seed: number; biome: number; save?: Uint8Array | null }
+  | { t: 'regen'; seed: number; biome: number }
   | { t: 'clear' }
   | { t: 'tool'; a: ToolApply }
   | { t: 'snapshot' }

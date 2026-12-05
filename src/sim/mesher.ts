@@ -71,6 +71,7 @@ export const PALETTE: Record<number, [number, number, number]> = {
   [M.FIREWORK]: [0xe8606a, 0xd8434f, 0xf2c84b],
   [M.BASALT]: [0x5d5d66, 0x4d4d55, 0x3f3f46],
   [M.CRYSTAL]: [0xcfb0ff, 0xab8ef2, 0x8ad8f4],
+  [M.SANDSTONE]: [0xe3c48f, 0xd6b47c, 0xc29f68],
 };
 const CLIFF = [0xa27a55, 0x8d6a49, 0x7a5c40]; // steep grass faces
 const ROCKFACE = [0xa9adb2, 0x969ba1, 0x84898f]; // steep snow faces

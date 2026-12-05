@@ -20,7 +20,7 @@ await page.waitForTimeout(1200);
 // helpers living in the page
 await page.evaluate(() => {
   const T = window.__terrarium;
-  const M = { AIR: 0, STONE: 1, DIRT: 2, GRASS: 3, SAND: 4, WATER: 6, OIL: 7, LAVA: 8, ICE: 9, STEAM: 11, SMOKE: 12, FIRE: 13, WOOD: 14, LEAVES: 15, OBSIDIAN: 18, GUNPOWDER: 20 };
+  const M = { AIR: 0, STONE: 1, DIRT: 2, GRASS: 3, SAND: 4, WATER: 6, OIL: 7, LAVA: 8, ICE: 9, STEAM: 11, SMOKE: 12, FIRE: 13, WOOD: 14, LEAVES: 15, OBSIDIAN: 18, GUNPOWDER: 20, BASALT: 32 };
   const mats = T.chunks.mats;
   const at = (x, y, z) => mats[x + z * 128 + y * 128 * 128];
   window.H = {
@@ -110,7 +110,8 @@ if (run('pit')) {
 // ── C: lava into the lake ──
 if (run('lava')) {
   const lake = await page.evaluate(() => window.__terrarium.info.lake);
-  const obs0 = await page.evaluate(() => H.count(H.M.OBSIDIAN));
+  // (since v3, lava that cools above the waterline turns into grey basalt instead)
+  const obs0 = await page.evaluate(() => H.count(H.M.OBSIDIAN) + H.count(H.M.BASALT));
   await page.evaluate(([x, y, z]) => H.look(x, y, z, 38, 2.2, 0.55), lake);
   for (let k = 0; k < 45; k++) {
     await page.evaluate(([x, y, z]) => H.apply('pour', H.M.LAVA, Math.round(x), y, Math.round(z), 2.5), lake);
@@ -121,8 +122,8 @@ if (run('lava')) {
   const steam = await page.evaluate(() => window.__terrarium.stats);
   await wait(12000); // quenched lumps sink as rocks and settle on the lake bed
   await shot('lava-lake-after');
-  const obs1 = await page.evaluate(() => H.count(H.M.OBSIDIAN));
-  ok('lava poured into the lake quenches to obsidian', obs1 > obs0 + 10, `obsidian ${obs0} -> ${obs1}, awake chunks ${steam.awake}`);
+  const obs1 = await page.evaluate(() => H.count(H.M.OBSIDIAN) + H.count(H.M.BASALT));
+  ok('lava poured into the lake quenches to obsidian and basalt', obs1 > obs0 + 10, `obsidian + basalt ${obs0} -> ${obs1}, awake chunks ${steam.awake}`);
 }
 
 // ── D: burn a tree (trees are low poly models with their own burn state) ──

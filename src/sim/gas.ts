@@ -27,6 +27,8 @@ export class Gas {
   max = new Float32Array(MAX_GAS);
   temp = new Float32Array(MAX_GAS);
   seed = new Float32Array(MAX_GAS);
+  /** 1 = scenery (volcano smoke, hot spring steam): never condenses into drops */
+  scenery = new Uint8Array(MAX_GAS);
   n = 0;
   fireCount = 0;
   rockets = 0;
@@ -60,6 +62,14 @@ export class Gas {
     this.life[k] = this.max[k] = life > 0 ? life : base;
     this.temp[k] = t === GAS_FIRE ? 800 : t === GAS_STEAM ? 110 : t === GAS_SPARK ? 700 : t === GAS_ROCKET ? 900 : t === GAS_FROST ? -150 : 60;
     this.seed[k] = r.next() * 100;
+    this.scenery[k] = 0;
+  }
+
+  /** a puff of scenery smoke or steam (vents): looks the same, never rains back down */
+  spawnScenery(t: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number) {
+    const n = this.n;
+    this.spawn(t, x, y, z, vx, vy, vz, life);
+    if (this.n > n) this.scenery[this.n - 1] = 1;
   }
 
   private removeAt(k: number) {
@@ -68,7 +78,7 @@ export class Gas {
     this.x[k] = this.x[l]; this.y[k] = this.y[l]; this.z[k] = this.z[l];
     this.vx[k] = this.vx[l]; this.vy[k] = this.vy[l]; this.vz[k] = this.vz[l];
     this.type[k] = this.type[l]; this.life[k] = this.life[l]; this.max[k] = this.max[l];
-    this.temp[k] = this.temp[l]; this.seed[k] = this.seed[l];
+    this.temp[k] = this.temp[l]; this.seed[k] = this.seed[l]; this.scenery[k] = this.scenery[l];
   }
 
   step(dt: number) {
@@ -88,7 +98,7 @@ export class Gas {
         } else if (t === GAS_ROCKET) {
           this.burst(k);
           this.removeAt(k); k--; continue;
-        } else if (t === GAS_STEAM && this.liquids && w.rng.next() < 0.35) {
+        } else if (t === GAS_STEAM && this.liquids && !this.scenery[k] && w.rng.next() < 0.35) {
           this.liquids.spawnDrop(M.WATER, this.x[k], this.y[k], this.z[k], this.vx[k] * 0.3, 0, this.vz[k] * 0.3, 0.05, 40);
           this.removeAt(k); k--; continue;
         } else { this.removeAt(k); k--; continue; }

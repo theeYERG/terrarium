@@ -45,8 +45,9 @@ export const M = {
   NITROGEN: 31,
   BASALT: 32,
   CRYSTAL: 33,
+  SANDSTONE: 34,
 } as const;
-export const MAT_COUNT = 34;
+export const MAT_COUNT = 35;
 /** lookup tables are sized generously so a stray id can never read past the end */
 export const MAT_TABLE = 64;
 
@@ -202,11 +203,14 @@ export const MATERIALS: Material[] = [
     density: 808, color: 0xdff4ff, color2: 0xc8ecff, variation: 0.02, alpha: 0.55, conductivity: 0.3, relax: 0, defaultTemp: -196,
     dispersion: 5 }),
   mat({ id: M.BASALT, name: 'Basalt', desc: 'Dark volcanic rock: lava that cooled on land. Hard and heavy.', state: State.SOLID,
-    density: 2900, color: 0x4b4b52, color2: 0x5a5a62, variation: 0.1, conductivity: 0.06, meltPoint: 1150, meltTo: M.LAVA,
+    density: 2900, color: 0x4b4b52, color2: 0x5a5a62, variation: 0.1, conductivity: 0.06, meltPoint: 1250, meltTo: M.LAVA,
     structural: true, hardness: 0.75, acidResist: 0.5 }),
   mat({ id: M.CRYSTAL, name: 'Crystal', desc: 'Glows softly. Grows slowly where water drips on it in the dark.', state: State.SOLID,
     density: 2650, color: 0xa98af0, color2: 0x86d6f2, variation: 0.1, emissive: 0.5, conductivity: 0.05, meltPoint: 1600,
     meltTo: M.LAVA, structural: true, hardness: 0.6, acidResist: 0.9 }),
+  mat({ id: M.SANDSTONE, name: 'Sandstone', desc: 'Sand pressed into soft rock: desert cliffs and mesas. Fuses into glass when very hot.', state: State.SOLID,
+    density: 2200, color: 0xdcb983, color2: 0xcfa86e, variation: 0.08, conductivity: 0.05, meltPoint: 1500, meltTo: M.GLASS,
+    structural: true, hardness: 0.4, acidResist: 0.1 }),
 ];
 
 // Fast lookup tables used in the hot loops of the simulation.
@@ -247,7 +251,7 @@ for (const m of MATERIALS) {
 export const PALETTE: number[] = [
   M.SAND, M.WATER, M.DIRT, M.STONE, M.LAVA, M.OIL, M.WOOD, M.GUNPOWDER, M.ACID,
   M.SEED, M.FIREWORK, M.THERMITE, M.NITROGEN, M.CLAY, M.COAL, M.CRYSTAL,
-  M.GRASS, M.GRAVEL, M.SNOW, M.ICE, M.LEAVES, M.GLASS, M.METAL, M.OBSIDIAN, M.BASALT, M.BRICK, M.MUD, M.ASH,
+  M.GRASS, M.GRAVEL, M.SNOW, M.ICE, M.LEAVES, M.GLASS, M.METAL, M.OBSIDIAN, M.BASALT, M.SANDSTONE, M.BRICK, M.MUD, M.ASH,
   M.FIRE, M.STEAM, M.SMOKE, M.SPRING,
 ];
 

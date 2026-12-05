@@ -9,11 +9,12 @@ import { BrushPreview } from './render/brush.ts';
 import { BodyRenderer, DropRenderer, GasRenderer, TickClock } from './render/dynamics.ts';
 import { GlowLights, Particles } from './render/effects.ts';
 import { DecorRenderer, TreeRenderer } from './render/flora.ts';
-import { terrainUniforms, TerrainManager } from './render/terrain.ts';
+import { setWaterBiome, terrainUniforms, TerrainManager } from './render/terrain.ts';
 import { PostFX } from './render/post.ts';
 import { SkyRig } from './render/sky.ts';
 import { M, MATERIALS, State, T_STATE } from './sim/materials.ts';
-import type { FrameStats, ToMain, ToolApply, ToolName, ToWorker } from './sim/protocol.ts';
+import { BIOME_INFO, BIOMES, biomeIndex } from './sim/biomes.ts';
+import type { FrameStats, IslandMsgInfo, ToMain, ToolApply, ToolName, ToWorker } from './sim/protocol.ts';
 import { LOGO, UI } from './ui/ui.ts';
 import './ui/styles.css';
 
@@ -71,7 +72,8 @@ let seed = DEFAULT_SEED;
 let started = false;
 let worldReady = false;
 let undoDepth = 0;
-let islandInfo: { center: number[]; lake: number[]; mountain: number[]; waterfall: number[]; cave: number[] } | null = null;
+let islandInfo: IslandMsgInfo | null = null;
+let biome = 0;
 let framedOnce = false;
 
 /** Put the camera on the lake side so the waterfall and the peak are both in view. */
@@ -114,11 +116,13 @@ const ui = new UI({
   },
   step() { if (!paused) this.togglePause(); send({ t: 'step' }); },
   undo() { send({ t: 'undo' }); },
-  regen(s) {
+  regen(s, b) {
     seed = s ?? Math.floor(Math.random() * 1e9);
+    if (b !== undefined) biome = b;
     ui.setSeed(seed);
-    ui.toast(`Raising island ${seed}…`);
-    send({ t: 'regen', seed });
+    ui.setBiome(biome);
+    ui.toast(`Raising a ${BIOME_INFO[biome].name.toLowerCase()} island (${seed})…`);
+    send({ t: 'regen', seed, biome });
   },
   clear() { send({ t: 'clear' }); ui.toast('Cleared to a flat slab (Ctrl+Z to undo)'); },
   save() { send({ t: 'save' }); },
@@ -213,7 +217,15 @@ worker.onmessage = (ev: MessageEvent<ToMain>) => {
     case 'ready':
       worldReady = true;
       seed = msg.seed;
-      if (msg.info) islandInfo = msg.info;
+      biome = msg.biome;
+      ui.setBiome(biome);
+      sky.setBiome(biome, !started);
+      setWaterBiome(biome);
+      if (msg.info) {
+        islandInfo = msg.info;
+        // the address bar always links to the island on screen
+        history.replaceState(null, '', `?seed=${seed}&biome=${BIOMES[biome]}`);
+      }
       if (!framedOnce) { frameIsland(); framedOnce = true; }
       ui.setSeed(seed);
       decor.set(msg.decor);
@@ -222,7 +234,7 @@ worker.onmessage = (ev: MessageEvent<ToMain>) => {
         loadLabel.textContent = 'Ready';
         enterBtn.classList.add('ready');
       } else if (msg.info) {
-        ui.toast('New island ready');
+        ui.toast(`${BIOME_INFO[biome].name} island ready`);
       }
       break;
     case 'chunks':
@@ -319,9 +331,14 @@ enterBtn.addEventListener('click', () => {
 });
 
 // ───────────────────────────── boot ─────────────────────────────
-const urlSeed = new URLSearchParams(location.search).get('seed');
+const params = new URLSearchParams(location.search);
+const urlSeed = params.get('seed');
 if (urlSeed && /^\d+$/.test(urlSeed)) seed = parseInt(urlSeed, 10);
-send({ t: 'init', seed });
+biome = biomeIndex(params.get('biome'));
+ui.setBiome(biome);
+sky.setBiome(biome, true);
+setWaterBiome(biome);
+send({ t: 'init', seed, biome });
 
 // ───────────────────────────── resize ─────────────────────────────
 function resize() {
@@ -506,6 +523,8 @@ function base64ToBytes(s: string): Uint8Array {
   send, state, rig, stats, chunks, sky, ui, post, bodies, drops,
   get ready() { return worldReady; },
   get info() { return islandInfo; },
+  get biome() { return biome; },
+  get decorAlive() { return decor.aliveCount; },
   get trees() { return Array.from(lastTrees); },
   frameIsland,
   look(px: number, py: number, pz: number, tx: number, ty: number, tz: number) {

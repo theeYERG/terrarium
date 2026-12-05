@@ -59,6 +59,37 @@ export class Simulator {
     this.structure = new Structure(w, this.physics);
   }
 
+  /** smoke and steam vents from the island generator: x, y, z, type (0 smoke, 1 steam), [alive] */
+  vents: number[][] = [];
+
+  /** volcano smoke and hot spring steam, only while there's still lava (or water) underneath */
+  private ventTick() {
+    const w = this.w, r = w.rng;
+    for (const v of this.vents) {
+      const [x, y, z, type] = v;
+      if ((w.tick + Math.floor(x)) % 20 === 0) {
+        let alive = 0;
+        const cx = Math.floor(x), cz = Math.floor(z);
+        for (let yy = Math.min(SY - 1, Math.floor(y)); yy >= Math.max(0, Math.floor(y) - 6) && !alive; yy--) {
+          for (let dz = -1; dz <= 1 && !alive; dz++) for (let dx = -1; dx <= 1 && !alive; dx++) {
+            const xx = cx + dx, zz = cz + dz;
+            if (xx < 0 || zz < 0 || xx >= SX || zz >= SZ) continue;
+            const i = xx + zz * SX + yy * LAYER;
+            const m = w.mat[i];
+            if (m === M.LAVA || w.temp[i] > 300 || (type === 1 && m === M.WATER)) alive = 1;
+          }
+        }
+        v[4] = alive;
+      }
+      if (v[4] === 0) continue;
+      if (type === 0) {
+        if (r.next() < 0.7) this.gas.spawnScenery(GAS_SMOKE, x + (r.next() - 0.5) * 3.5, y + r.next(), z + (r.next() - 0.5) * 3.5, 0, 1.2 + r.next() * 1.5, 0, 4 + r.next() * 3);
+      } else if (r.next() < 0.22) {
+        this.gas.spawnScenery(GAS_STEAM, x + (r.next() - 0.5) * 1.4, y, z + (r.next() - 0.5) * 1.4, 0, 0.6 + r.next(), 0, 1.6 + r.next() * 1.4);
+      }
+    }
+  }
+
   resetDynamics() {
     this.liquids.clearDrops();
     this.gas.clear();
@@ -122,6 +153,7 @@ export class Simulator {
 
     this.randomTicks(2500);
     this.gas.step(dt);
+    this.ventTick();
     this.trees.update(dt);
     const tp = performance.now();
     this.physics.step((x, y, z, m, a, t) => this.depositFill(x, y, z, m, a, t));
@@ -591,7 +623,8 @@ export class Simulator {
       const above = y < SY - 1 ? i + LAYER : -1;
       const am = above >= 0 ? mat[above] : M.AIR;
       if (m === M.GRASS) {
-        if (above >= 0 && T_STATE[am] !== State.EMPTY && T_STATE[am] !== State.GAS && w.fill[above] >= SOLID_FILL) w.set(i, M.DIRT, undefined, 0, 0, w.fill[i]);
+        // (grass just sleeps under snow, it doesn't die)
+        if (above >= 0 && am !== M.SNOW && T_STATE[am] !== State.EMPTY && T_STATE[am] !== State.GAS && w.fill[above] >= SOLID_FILL) w.set(i, M.DIRT, undefined, 0, 0, w.fill[i]);
         continue;
       }
       if (am !== M.AIR || w.fill[i] < 150) continue;

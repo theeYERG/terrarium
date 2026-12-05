@@ -1,7 +1,7 @@
 // Headless simulation tests (v2): run with `npm run test:sim` (plain Node, no browser).
 // Each test builds a small scene, runs ticks, and checks the physics/chemistry.
 
-import { CHUNKS, idx, VOLUME } from '../src/sim/constants.ts';
+import { CHUNKS, idx, LAYER, VOLUME } from '../src/sim/constants.ts';
 import { generateIsland } from '../src/sim/generate.ts';
 import { M } from '../src/sim/materials.ts';
 import { meshChunk } from '../src/sim/mesher.ts';
@@ -388,6 +388,66 @@ function runEvents(w: World, sim: Simulator, n: number, seen: Record<string, num
   for (let k = 0; k < 20; k++) { applyTool(sim, { tool: 'heat', mat: 0, x: Math.floor(tr2.x), y: Math.floor(tr2.y) + 2, z: Math.floor(tr2.z), nx: 0, ny: 1, nz: 0, r: 1.5 }); sim.step(); }
   run(w, sim, 600);
   check('a heated tree catches fire and burns down', tr2.state === TREE_BURNT || tr2.burn > 0.9, `state ${tr2.state}, burnt ${(tr2.burn * 100).toFixed(0)}%`);
+}
+
+// 20. Biomes: every kind of island generates, keeps its water where it belongs, grows its own
+// plants and stays inside the tick budget
+{
+  const names = ['meadow', 'desert', 'tundra', 'volcanic', 'tropical'];
+  for (let b = 1; b < 5; b++) {
+    const w = new World();
+    const sim = new Simulator(w);
+    const t0 = performance.now();
+    const isl = generateIsland(w, 7 + b, b);
+    const genMs = performance.now() - t0;
+    sim.trees.set(isl.trees);
+    sim.vents = isl.vents;
+    for (let c = 0; c < CHUNKS; c++) sim.physics.setTerrain(c, meshChunk(w, c).collider);
+    const kinds = [...new Set(isl.trees.map((t) => t.kind))].sort();
+    const lava0 = new Set<number>();
+    for (let i = 0; i < VOLUME; i++) if (w.mat[i] === M.LAVA) lava0.add(i);
+    const water0 = liquidMass(w, M.WATER), ice0 = count(w, M.ICE), snow0 = count(w, M.SNOW);
+    // grass cells with snow lying on them
+    const snowed: number[] = [];
+    for (let i = 0; i < VOLUME - LAYER; i++) if (w.mat[i] === M.GRASS && w.mat[i + LAYER] === M.SNOW && w.fill[i + LAYER] >= 128) snowed.push(i);
+    run(w, sim, 300);
+    const t1 = performance.now();
+    for (let k = 0; k < 100; k++) sim.step();
+    const avg = (performance.now() - t1) / 100;
+    let lavaNew = 0;
+    for (let i = 0; i < VOLUME; i++) if (w.mat[i] === M.LAVA && !lava0.has(i)) lavaNew++;
+    const n = names[b];
+    check(`${n}: island generates with its own trees and plants`, genMs < 700 && isl.trees.length >= 8 && isl.decor.length > 120 && w.biome === b,
+      `${genMs.toFixed(0)} ms, ${isl.trees.length} trees (kinds ${kinds.join(',')}), ${isl.decor.length} decorations`);
+    check(`${n}: steady-state tick fits the 30 Hz budget (< 20 ms)`, avg < 20, `${avg.toFixed(2)} ms/tick`);
+    if (b === 1) {
+      check('desert: palms by the oasis, cacti on the dunes, a striped mesa', kinds.includes(3) && kinds.includes(4) && count(w, M.SANDSTONE) > 2000 && count(w, M.CLAY) > 200,
+        `kinds ${kinds.join(',')}, sandstone ${count(w, M.SANDSTONE)}, clay ${count(w, M.CLAY)}`);
+      check('desert: the oasis keeps its water and the air is hot', water0 > 50 && liquidMass(w, M.WATER) > water0 * 0.85 && w.ambient[34] > 30,
+        `water ${water0.toFixed(0)} -> ${liquidMass(w, M.WATER).toFixed(0)}, air ${w.ambient[34].toFixed(0)} °C`);
+    } else if (b === 2) {
+      check('tundra: deep snow, a frozen lake and ice spikes that stay frozen', snow0 > 3000 && ice0 > 300 && count(w, M.SNOW) > snow0 * 0.95 && count(w, M.ICE) > ice0 * 0.95 && w.ambient[30] < 0,
+        `snow ${snow0} -> ${count(w, M.SNOW)}, ice ${ice0} -> ${count(w, M.ICE)}`);
+      const still = snowed.filter((i) => w.mat[i] === M.GRASS).length;
+      check('tundra: grass sleeps under the snow instead of dying', snowed.length > 500 && still === snowed.length, `${still} of ${snowed.length} snowed-over grass cells still grass`);
+    } else if (b === 3) {
+      check('volcanic: the crater lava lake and the glowing cracks stay put', lava0.size > 150 && lavaNew < 40, `lava cells ${lava0.size}, new lava cells after 400 ticks ${lavaNew}`);
+      let smoke = 0;
+      for (let k = 0; k < sim.gas.n; k++) if (sim.gas.type[k] === 1 && sim.gas.scenery[k]) smoke++;
+      check('volcanic: the crater smokes', isl.vents.length >= 2 && smoke > 30, `${isl.vents.length} vents, ${smoke} smoke puffs in the air`);
+      check('volcanic: dead trees on the ash, basalt slopes', kinds.includes(5) && count(w, M.BASALT) > 1500 && count(w, M.ASH) > 300,
+        `kinds ${kinds.join(',')}, basalt ${count(w, M.BASALT)}, ash ${count(w, M.ASH)}`);
+    } else {
+      check('tropical: palms on wide beaches around a big lagoon', kinds.includes(3) && count(w, M.SAND) > 2500 && water0 > 1200,
+        `kinds ${kinds.join(',')}, sand ${count(w, M.SAND)}, water ${water0.toFixed(0)}`);
+      check('tropical: the lagoon stays full', liquidMass(w, M.WATER) > water0 * 0.9, `water ${water0.toFixed(0)} -> ${liquidMass(w, M.WATER).toFixed(0)}`);
+    }
+  }
+  // the meadow is still the v2 island
+  const a = new World();
+  const isl = generateIsland(a, 42);
+  check('meadow: the default island is unchanged', isl.biome === 0 && isl.trees.length >= 15 && count(a, M.SANDSTONE) === 0 && a.ambient[34] < 20.5 && a.ambient[34] > 15,
+    `${isl.trees.length} trees, air ${a.ambient[34].toFixed(1)} °C`);
 }
 
 console.log(failed ? `\n${failed} test(s) failed` : '\nAll simulation tests passed');

@@ -9,7 +9,8 @@
 //                      renderer can lerp colours instead of popping
 //   foam   0..255 surf / splash foam on liquid cells, decays over time
 
-import { ambientTemp, CHUNKS, CX, CZ, LAYER, SX, SY, SZ, VOLUME } from './constants.ts';
+import { biomeAmbient } from './biomes.ts';
+import { CHUNKS, CX, CZ, LAYER, SX, SY, SZ, VOLUME } from './constants.ts';
 import { M, MATERIALS, State, T_STATE, T_STRUCT } from './materials.ts';
 import { FastRandom } from './noise.ts';
 
@@ -64,9 +65,16 @@ export class World {
   /** Pending explosions: x, y, z, radius */
   explosions: number[] = [];
   seed = 0;
+  /** island type (see biomes.ts): sets the ambient temperature profile */
+  biome = 0;
 
   constructor() {
-    for (let y = 0; y < SY; y++) this.ambient[y] = ambientTemp(y);
+    this.setBiome(0);
+  }
+
+  setBiome(b: number): void {
+    this.biome = b;
+    for (let y = 0; y < SY; y++) this.ambient[y] = biomeAmbient(b, y);
   }
 
   defaultTemp(m: number, y: number): number {

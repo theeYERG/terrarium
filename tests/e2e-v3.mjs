@@ -114,6 +114,42 @@ if (want('materials')) {
   await ctx.close();
 }
 
+// ── biomes ──
+if (want('biomes')) {
+  const names = ['meadow', 'desert', 'tundra', 'volcanic', 'tropical'];
+  for (let b = 1; b <= 5; b++) {
+    const name = names[b % 5];
+    const { page, ctx, errors } = await open({ width: 1440, height: 900 }, `?seed=20261125&biome=${name}`);
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: `tests/out/v3-biome-${name}.png` });
+    const r = await page.evaluate(() => ({ biome: window.__terrarium.biome, decor: window.__terrarium.decorAlive, trees: window.__terrarium.trees, url: location.search }));
+    // a close look at one of the island's trees
+    const sig = [0, 4, 1, 5, 3][b % 5];
+    let o = -1;
+    for (let k = 0; k < r.trees.length; k += 10) if (r.trees[k + 7] === sig) { o = k; break; }
+    if (o < 0 && r.trees.length >= 10) o = 0;
+    const t = o >= 0 ? [r.trees[o + 4], r.trees[o + 5], r.trees[o + 6], r.trees[o + 8]] : null;
+    if (t) {
+      await page.evaluate(([x, y, z, h]) => H.look(x, y + h * 0.45, z, h * 2.2 + 6, Math.atan2(z - 64, x - 64), 0.32), t);
+      await page.waitForTimeout(900);
+      await page.screenshot({ path: `tests/out/v3-biome-${name}-tree.png` });
+    }
+    const kinds = [...new Set(r.trees.filter((_, i) => i % 10 === 7))].sort().join(',');
+    ok(`${name}: loads from the link, plants stay standing`, r.biome === b % 5 && r.url.includes(`biome=${name}`) && r.decor[0] > r.decor[1] * 0.8 && errors.length === 0,
+      `biome ${r.biome}, ${r.trees.length / 10} trees (kinds ${kinds}), decorations standing ${r.decor[0]} / ${r.decor[1]}${errors.length ? ', errors: ' + errors.slice(0, 2).join(' | ') : ''}`);
+    await ctx.close();
+  }
+  // the settings chips raise the same seed as a different biome
+  const { page, ctx, errors } = await open();
+  await page.click('#topbar button:nth-child(6)');
+  await page.click('.chip[data-b="2"]');
+  await page.waitForFunction(() => window.__terrarium.biome === 2, null, { timeout: 30000 });
+  await page.waitForTimeout(1500);
+  const r = await page.evaluate(() => ({ url: location.search, label: document.querySelector('.seed')?.textContent }));
+  ok('the Tundra chip turns the island into a tundra', r.url.includes('biome=tundra') && /Tundra/.test(r.label ?? '') && errors.length === 0, `url ${r.url}, label "${r.label}"`);
+  await ctx.close();
+}
+
 await browser.close();
 const failed = results.filter((r) => !r).length;
 console.log(failed ? `\n${failed} check(s) failed` : `\nAll ${results.length} v3 checks passed`);
