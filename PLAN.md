@@ -77,29 +77,37 @@ Lightning · Meteor · Tornado · Earthquake · Volcano
 - walk mode: explore the island in first person (WASD, mouse look, jump, swim), tools still
   work at the crosshair
 
-## Architecture additions
+## Architecture additions (as built)
 
 ```
 worker                                         main thread
- climate.ts   season clock, weather, wind,       render/weather.ts  rain + snow streaks (GPU),
-              rain pooling, snowfall, freeze /                       lightning bolts, rainbow
-              thaw, evaporation, lightning       render/life.ts     animals (instanced, leg + head
- ecology.ts   seeds, saplings, growth, grass,                        animation in the shader),
-              flowers, regrowth                                      birds, bats, butterflies,
- creatures.ts animals (ground, swimmers, fish)                       fireflies, falling leaves
- powers.ts    meteor, tornado, volcano, quake    render/surface.ts  per-column height map texture
-                                                                     (rain stops on the ground,
-                                                                     caustics, wet ground)
-                                                 audio/music.ts     generative music + ambience
-                                                 walk.ts            first-person mode
-                                                 ui/journal.ts      discoveries
+ biomes.ts    the five island types              render/weather.ts   rain, snow and sandstorm streaks,
+ climate.ts   season clock, weather, wind,                           lightning bolts, auroras,
+              rain pooling, snowfall, freeze /                       shooting stars, falling leaves
+              thaw, evaporation, lightning       render/sky.ts       sky, sun, moon, stars, rainbow
+ simulate.ts  + seeds, crystals, seasonal ice    render/animals.ts   animals (instanced, legs + head
+ trees.ts     + growth, spreading, regrowth                          animated in the shader)
+ animals.ts   sheep, ducks, lizards, penguins,   render/creatures.ts birds, bats, butterflies,
+              crabs, fish                                            fireflies (visual only)
+ powers.ts    sculpt, grow, spawn, lightning,    render/post.ts      + photo filters, vignette,
+              meteor, tornado, quake, volcano                        letterbox, underwater tint
+ world.ts     + discover(): journal events       audio/music.ts      generative music + ambience
+                                                 walk.ts             first-person mode
+                                                 ui/journal.ts       discoveries
+                                                 ui/photo.ts         photo mode panel
 ```
 
+Changed from the plan while building: seeds and growth went into `simulate.ts` and `trees.ts`
+instead of a separate `ecology.ts`; the animals kept the name `animals.ts`; the per-column
+height map texture (`render/surface.ts`) was left out. The ground darkens and shines in the
+rain through a shared shader uniform instead, and there are no underwater caustics (walk mode
+tints the view when your eyes go under water).
+
 ## Phases / checklist
-- [ ] materials: ids 24–33, tables, palettes, behaviours, tests
-- [ ] biomes: parametric generator, 5 biomes, new tree models, biome UI + share link
-- [ ] climate: seasons, weather, wind, sky extras, terrain/tree seasonal look, weather UI
-- [ ] life: ecology + growth, creatures (worker + renderer), birds / insects / leaves
-- [ ] powers: sculpt, grow, spawn, lightning, meteor, tornado, quake, volcano
-- [ ] journal, music, photo mode, walk mode
-- [ ] tests (sim + browser), profile to 60 fps, screenshots, README, commit
+- [x] materials: ids 24–33, tables, palettes, behaviours, tests
+- [x] biomes: parametric generator, 5 biomes, new tree models, biome UI + share link
+- [x] climate: seasons, weather, wind, sky extras, terrain/tree seasonal look, weather UI
+- [x] life: ecology + growth, creatures (worker + renderer), birds / insects / leaves
+- [x] powers: sculpt, grow, spawn, lightning, meteor, tornado, quake, volcano
+- [x] journal, music, photo mode, walk mode
+- [x] tests (sim + browser), profile to 60 fps, screenshots, README, commit
