@@ -19,6 +19,7 @@ async function open(viewport, opts = {}) {
   await page.waitForFunction(() => window.__terrarium?.ready, null, { timeout: 60000 });
   await page.click('#enter');
   await page.waitForTimeout(1200);
+  await page.evaluate(() => window.__terrarium.climate({ weather: 0 })); // calm weather, so random rain cannot put out the test fires
   await page.evaluate(() => {
     const T = window.__terrarium;
     const mats = T.chunks.mats;

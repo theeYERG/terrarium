@@ -16,6 +16,7 @@ await page.goto(url);
 await page.waitForFunction(() => window.__terrarium?.ready, null, { timeout: 60000 });
 await page.click('#enter');
 await page.waitForTimeout(1200);
+await page.evaluate(() => window.__terrarium.climate({ weather: 0 })); // calm weather, so random rain cannot put out the test fires
 
 // helpers living in the page
 await page.evaluate(() => {

@@ -2,6 +2,7 @@
 // with a smooth falloff, so holding the mouse grows and carves rounded shapes gradually.
 
 import { LAYER, SX, SY, SZ } from './constants.ts';
+import { F_SEASON } from './climate.ts';
 import { GAS_FIRE, GAS_SMOKE, GAS_SPARK, GAS_STEAM } from './gas.ts';
 import { M, State, T_STATE } from './materials.ts';
 import type { ToolApply } from './protocol.ts';
@@ -58,7 +59,7 @@ export function applyTool(sim: Simulator, a: ToolApply): void {
         }
         const add = 255 * 0.42 * f;
         if (cur === M.AIR || T_STATE[cur] === State.GAS) {
-          if (add >= 14) w.place(i, m, 0, add);
+          if (add >= 14) w.place(i, m, m === M.SNOW || m === M.ICE ? F_SEASON : 0, add);
         } else if (cur === m) {
           w.setFill(i, w.fill[i] + add);
         }

@@ -12,10 +12,11 @@ import { DecorRenderer, TreeRenderer } from './render/flora.ts';
 import { setWaterBiome, terrainUniforms, TerrainManager } from './render/terrain.ts';
 import { PostFX } from './render/post.ts';
 import { SkyRig } from './render/sky.ts';
+import { readClimate, WeatherFX } from './render/weather.ts';
 import { M, MATERIALS, State, T_STATE } from './sim/materials.ts';
 import { BIOME_INFO, BIOMES, biomeIndex } from './sim/biomes.ts';
 import type { FrameStats, IslandMsgInfo, ToMain, ToolApply, ToolName, ToWorker } from './sim/protocol.ts';
-import { LOGO, UI } from './ui/ui.ts';
+import { LOGO, SEASON_LABELS, UI, WEATHER_LABELS } from './ui/ui.ts';
 import './ui/styles.css';
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4];
@@ -52,6 +53,9 @@ const trees = new TreeRenderer(scene);
 const decor = new DecorRenderer(scene, chunks);
 const glow = new GlowLights(scene);
 const brush = new BrushPreview(scene);
+const weather = new WeatherFX(scene, center);
+/** the latest season + weather from the worker */
+let climate = readClimate(undefined);
 const clock = new TickClock();
 let simTime = 0;
 let lastTrees: Float32Array = new Float32Array(0);
@@ -83,9 +87,7 @@ function frameIsland() {
   const dir = new THREE.Vector3(lx - 64, 0, lz - 64).normalize();
   // swing a bit to the side so the lake isn't hidden behind its own rim
   dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.55);
-  rig.controls.target.set(64, 30, 64);
-  rig.camera.position.set(64 + dir.x * 150, 30 + 78, 64 + dir.z * 150);
-  rig.controls.update();
+  rig.setView(64 + dir.x * 150, 30 + 78, 64 + dir.z * 150, 64, 30, 64);
 }
 const sound = new Sound();
 const stats: FrameStats = { tps: 0, tickMs: 0, meshMs: 0, liquidMs: 0, physicsMs: 0, awake: 0, heated: 0, bodies: 0, drops: 0, gas: 0, fire: 0, flow: 0 };
@@ -152,6 +154,15 @@ const ui = new UI({
   setDayLength(s) { sky.dayLength = s; },
   setBloom(on) { post.bloom.enabled = on; },
   setShadows(on) { sky.sun.castShadow = on; },
+  setWeather(w) {
+    send({ t: 'climate', weather: w });
+    ui.toast(w < 0 ? 'The weather will change by itself' : `Weather: ${WEATHER_LABELS[w]}`);
+  },
+  setSeason(s) {
+    send({ t: 'climate', season: s });
+    ui.toast(s < 0 ? 'The seasons turn again' : `Holding ${SEASON_LABELS[s].toLowerCase()}`);
+  },
+  setYearLength(s) { send({ t: 'climate', yearLength: s }); },
 });
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && rig.cinematic) { rig.setCinematic(false); ui.showCinematic(false); }
@@ -251,6 +262,7 @@ worker.onmessage = (ev: MessageEvent<ToMain>) => {
       trees.set(msg.trees);
       lastTrees = msg.trees;
       glow.set(msg.lights);
+      climate = readClimate(msg.climate);
       Object.assign(stats, msg.stats);
       for (const e of msg.events) handleEvent(e);
       break;
@@ -303,6 +315,10 @@ function handleEvent(e: { t: string; x: number; y: number; z: number; r?: number
     sound.firework(d);
   } else if (e.t === 'launch') {
     sound.launch();
+  } else if (e.t === 'thunder') {
+    weather.lightning(e.x, e.y, e.z, rig.camera.position);
+    sound.thunder(d);
+    rig.addShake(Math.min(0.5, 30 / Math.max(30, d)));
   }
 }
 
@@ -395,9 +411,18 @@ function frame() {
     ui.showInspect(null, 0, 0);
   }
 
-  // environment + effects
+  // environment + effects (the weather greys, darkens or dusts the sky, and lightning flashes it)
+  const wx = climate.weather;
+  stormAmt += ((wx === 3 ? climate.intensity : 0) - stormAmt) * Math.min(1, dt / 3);
+  dustAmt += ((wx === 5 ? climate.intensity : 0) - dustAmt) * Math.min(1, dt / 3);
+  sky.cloud = climate.cloud;
+  sky.storm = stormAmt;
+  sky.dust = dustAmt;
+  sky.flash = weather.flash;
+  sky.windX = climate.windX;
   sky.update(dt, rig.camera, elapsed);
   (scene.fog as THREE.Fog).color.copy(sky.fogColor);
+  updateFog(dt);
   const night = 1 - sky.dayFactor;
   terrainUniforms.uTime.value = elapsed;
   terrainUniforms.uNight.value = night;
@@ -417,13 +442,16 @@ function frame() {
   bodies.update(alpha);
   drops.update(since);
   gas.update(since, elapsed, night, rig.camera, sky.sunDir, sky.sun.color);
-  trees.update(dt, elapsed, bodies.treePose);
+  trees.setSeason(climate.yearT, biome);
+  trees.update(dt, elapsed, bodies.treePose, climate.windX, climate.windZ);
+  weather.update(dt, elapsed, rig.camera, rig.controls.target, climate, night, biome, lastTrees);
   decor.update(dt);
   mistFromDrops(dt, night);
   rocketTrails(dt, since);
   particles.update(dt);
   sound.setFire(stats.fire);
   sound.setDay(sky.dayFactor);
+  sound.setWeather(weather.rainHere, Math.hypot(climate.windX, climate.windZ));
 
   post.closeness = THREE.MathUtils.smoothstep(rig.camera.position.distanceTo(rig.controls.target), 35, 120);
   post.render(dt);
@@ -442,6 +470,7 @@ function frame() {
     fpsFrames = 0;
     fpsTime = 0;
     if (started) adapt();
+    showWeather();
     const info = renderer.info;
     ui.setStats(
       `<b>${fps.toFixed(0)}</b> fps · ${frameMsAvg.toFixed(1)} ms cpu<br>` +
@@ -455,6 +484,34 @@ function frame() {
   }
   (window as unknown as { __fps: number }).__fps = fps;
   (window as unknown as { __frameMs: number }).__frameMs = frameMsAvg;
+}
+
+let stormAmt = 0, dustAmt = 0;
+// how much each weather closes the view in (0 = clear .. 1 = can barely see past the island)
+const PRECIP_HAZE = [0, 0, 0.45, 0.7, 0.55, 1];
+let fogNear = 220, fogFar = 700;
+/** fog closes in with the weather, but always keeps the island itself in view */
+function updateFog(dt: number) {
+  const wx = climate.weather;
+  const precip = (wx === 4 && climate.blizzard ? 0.9 : PRECIP_HAZE[wx] ?? 0) * climate.intensity;
+  const haze = Math.max(precip, THREE.MathUtils.smoothstep(climate.cloud, 0.3, 1) * 0.25);
+  const dist = rig.camera.position.distanceTo(rig.controls.target);
+  const near = 220 + (dist * 0.35 - 220) * haze;
+  const far = 700 + (dist * 1.6 + 40 - 700) * haze;
+  const k = Math.min(1, dt / 2);
+  fogNear += (near - fogNear) * k;
+  fogFar += (far - fogFar) * k;
+  const f = scene.fog as THREE.Fog;
+  f.near = fogNear;
+  f.far = Math.max(fogNear + 40, fogFar);
+}
+
+/** "Summer · Rain · 18 °C" under the island name */
+function showWeather() {
+  const season = SEASON_LABELS[Math.floor(climate.yearT * 4) % 4];
+  const wx = climate.weather === 4 && climate.blizzard ? 'Blizzard' : WEATHER_LABELS[climate.weather] ?? '';
+  ui.setWeather(`${season} · ${wx} · ${Math.round(climate.air)} °C`);
+  ui.syncClimate(climate.forced, climate.seasonLock, climate.yearLength);
 }
 
 let mistAcc = 0;
@@ -526,13 +583,14 @@ function base64ToBytes(s: string): Uint8Array {
   get biome() { return biome; },
   get decorAlive() { return decor.aliveCount; },
   get trees() { return Array.from(lastTrees); },
+  weather,
+  /** pin the weather / season, e.g. climate({ weather: 2 }) for rain, climate({ season: 3 }) for winter */
+  climate(o: { weather?: number; season?: number; yearLength?: number }) { send({ t: 'climate', ...o }); },
+  get climateState() { return climate; },
+  get bolts() { return weather.bolts; },
   frameIsland,
   look(px: number, py: number, pz: number, tx: number, ty: number, tz: number) {
-    rig.controls.target.set(tx, ty, tz);
-    rig.camera.position.set(px, py, pz);
-    rig.zoom(0);
-    (rig as unknown as { targetDist: number }).targetDist = rig.camera.position.distanceTo(rig.controls.target);
-    rig.controls.update();
+    rig.setView(px, py, pz, tx, ty, tz);
   },
   get undoDepth() { return undoDepth; },
   eventCounts,

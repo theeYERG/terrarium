@@ -40,6 +40,14 @@ export class CameraRig {
   }
 
   /** Wheel zoom (called by the input layer, which owns the wheel event). */
+  /** jump to a view: camera at p looking at t (the zoom distance comes along, so it stays put) */
+  setView(px: number, py: number, pz: number, tx: number, ty: number, tz: number) {
+    this.controls.target.set(tx, ty, tz);
+    this.camera.position.set(px, py, pz);
+    this.targetDist = this.camera.position.distanceTo(this.controls.target);
+    this.controls.update();
+  }
+
   zoom(deltaY: number) {
     const c = this.controls;
     this.targetDist = THREE.MathUtils.clamp(this.targetDist * Math.exp(deltaY * 0.0012), c.minDistance, c.maxDistance);

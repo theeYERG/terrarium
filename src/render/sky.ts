@@ -1,4 +1,6 @@
 // Sky dome, sun + moon, stars, cloud sea, fog and the day/night lighting rig.
+// The weather greys the sky over, darkens it for storms, turns it sandy in a dust storm,
+// draws a cloud deck overhead, dims the sun and flashes with lightning.
 
 import * as THREE from 'three';
 
@@ -16,6 +18,9 @@ const C = (h: number) => new THREE.Color(h);
 const DAY_TOP = C(0x78b4ec), DAY_HOR = C(0xd4ebf7);
 const SET_TOP = C(0x6a6aa8), SET_HOR = C(0xf7a98a);
 const NIGHT_TOP = C(0x0b1030), NIGHT_HOR = C(0x2a2f5a);
+const OVER_TOP = C(0x8d98a7), OVER_HOR = C(0xbcc4cc);
+const STORM_TOP = C(0x434d5b), STORM_HOR = C(0x6b7683);
+const DUST_COL = C(0xc4925e), FLASH_COL = C(0xe8eeff);
 /** the daytime sky of each biome: top, horizon */
 const BIOME_SKY: [number, number][] = [
   [0x78b4ec, 0xd4ebf7], // meadow
@@ -41,6 +46,14 @@ export class SkyRig {
   private stars: THREE.Points;
   private starMat: THREE.ShaderMaterial;
   private clouds: THREE.Sprite[] = [];
+  /** grey cloud deck overhead, shown when it's overcast */
+  private deck: THREE.Sprite[] = [];
+  /** weather: cloud cover, how stormy, how dusty (0..1 each), lightning flash */
+  cloud = 0;
+  storm = 0;
+  dust = 0;
+  flash = 0;
+  windX = 0;
   private center: THREE.Vector3;
   fogColor = new THREE.Color();
   private dayTop = DAY_TOP.clone();
@@ -161,6 +174,19 @@ export class SkyRig {
       this.group.add(s);
     }
 
+    for (let i = 0; i < 18; i++) {
+      const mat = new THREE.SpriteMaterial({ map: cloudTex, transparent: true, depthWrite: false, opacity: 0, fog: true });
+      const s = new THREE.Sprite(mat);
+      const a = Math.random() * Math.PI * 2, r = 40 + Math.random() * 280;
+      s.position.set(center.x + Math.cos(a) * r, 135 + Math.random() * 55, center.z + Math.sin(a) * r);
+      const size = 170 + Math.random() * 130;
+      s.scale.set(size, size * 0.45, 1);
+      s.userData.speed = 0.5 + Math.random();
+      s.visible = false;
+      this.deck.push(s);
+      this.group.add(s);
+    }
+
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     const sc = this.sun.shadow.camera;
@@ -188,8 +214,21 @@ export class SkyRig {
     this.dayHor.lerp(this.wantHor, Math.min(1, dt * 1.2));
     const top = lerpColor(lerpColor(NIGHT_TOP, this.dayTop, day), SET_TOP, dusk * 0.6);
     const hor = lerpColor(lerpColor(NIGHT_HOR, this.dayHor, day), SET_HOR, dusk * 0.85);
+    // the weather: overcast and storm skies, dust storms, lightning flashes
+    const ov = this.cloud;
+    const lum = 0.16 + 0.84 * day;
+    top.lerp(lerpColor(OVER_TOP, STORM_TOP, this.storm).multiplyScalar(lum), ov * 0.85);
+    hor.lerp(lerpColor(OVER_HOR, STORM_HOR, this.storm).multiplyScalar(lum), ov * 0.8);
+    if (this.dust > 0) {
+      top.lerp(DUST_COL.clone().multiplyScalar(lum), this.dust * 0.6);
+      hor.lerp(DUST_COL.clone().multiplyScalar(lum), this.dust * 0.85);
+    }
+    if (this.flash > 0) {
+      top.lerp(FLASH_COL, this.flash * 0.3);
+      hor.lerp(FLASH_COL, this.flash * 0.22);
+    }
     // below the horizon: a soft pastel blue that warms toward the horizon
-    const bot = lerpColor(lerpColor(hor, top, 0.5), C(0xa9d2f4), 0.6 * day);
+    const bot = lerpColor(lerpColor(hor, top, 0.5), C(0xa9d2f4), 0.6 * day * (1 - Math.min(1, ov * 0.9 + this.dust)));
     const sunCol = lerpColor(C(0xffb070), C(0xfff2dc), smooth(0.0, 0.4, elev));
     const u = this.skyMat.uniforms;
     u.uTop.value.copy(top);
@@ -197,9 +236,9 @@ export class SkyRig {
     u.uBot.value.copy(bot);
     u.uSun.value.copy(sunDir);
     u.uMoon.value.copy(moonDir);
-    u.uSunCol.value.copy(sunCol).multiplyScalar(day * 0.8 + 0.05);
+    u.uSunCol.value.copy(sunCol).multiplyScalar((day * 0.8 + 0.05) * (1 - ov * 0.92));
     u.uNight.value = 1 - day;
-    this.starMat.uniforms.uNight.value = Math.pow(1 - day, 1.5) * 1.3;
+    this.starMat.uniforms.uNight.value = Math.pow(1 - day, 1.5) * 1.3 * (1 - Math.min(1, ov * 1.3));
     this.starMat.uniforms.uTime.value = elapsed;
 
     // key light follows the sun by day and the moon by night
@@ -210,16 +249,16 @@ export class SkyRig {
     this.sun.target.position.copy(this.center);
     if (useSun) {
       this.sun.color.copy(sunCol);
-      this.sun.intensity = 2.65 * fade;
+      this.sun.intensity = 2.65 * fade * (1 - ov * 0.72);
     } else {
       this.sun.color.set(0xa8bcff);
-      this.sun.intensity = 1.2 * fade;
+      this.sun.intensity = 1.2 * fade * (1 - ov * 0.8);
     }
     this.hemi.color.copy(lerpColor(C(0x34406e), C(0xcfe2ff), day));
     this.hemi.groundColor.copy(lerpColor(C(0x1c1e30), C(0xb3a597), day)); // warm bounce light
-    this.hemi.intensity = 0.75 + 0.75 * day;
+    this.hemi.intensity = (0.75 + 0.75 * day) * (1 - ov * 0.2) + this.flash * 1.1;
     this.fill.position.copy(this.center).add(new THREE.Vector3(-sunDir.x * 120, -90, -sunDir.z * 120));
-    this.fill.intensity = 0.25 + 0.75 * day;
+    this.fill.intensity = (0.25 + 0.75 * day) * (1 - ov * 0.3);
     this.fill.color.copy(lerpColor(C(0x6070a0), C(0xd2defa), day));
 
     this.fogColor.copy(hor);
@@ -232,8 +271,22 @@ export class SkyRig {
       s.position.x += s.userData.speed * dt;
       if (s.position.x > this.center.x + 260) s.position.x -= 520;
       const m = s.material as THREE.SpriteMaterial;
-      m.color.copy(lerpColor(lerpColor(C(0x2a3350), C(0xfffaf4), day), C(0xffc0a8), dusk * 0.7));
+      m.color.copy(lerpColor(lerpColor(C(0x2a3350), C(0xfffaf4), day), C(0xffc0a8), dusk * 0.7)).multiplyScalar(1 - ov * 0.3 - this.storm * 0.3);
+      if (this.dust > 0) m.color.lerp(DUST_COL, this.dust * 0.6);
       m.opacity = s.userData.baseOpacity * (0.55 + 0.45 * day);
+    }
+    const deckA = smooth(0.3, 0.95, ov);
+    const deckCol = lerpColor(C(0xf2f4f7), C(0x59626e), this.storm * 0.8 + this.dust * 0.2).multiplyScalar(lum);
+    if (this.dust > 0) deckCol.lerp(DUST_COL.clone().multiplyScalar(lum), this.dust * 0.7);
+    if (this.flash > 0) deckCol.lerp(FLASH_COL, this.flash * 0.7);
+    for (const s of this.deck) {
+      s.visible = deckA > 0.01;
+      if (!s.visible) continue;
+      s.position.x += s.userData.speed * dt * (1 + Math.abs(this.windX) * 0.6);
+      if (s.position.x > this.center.x + 330) s.position.x -= 660;
+      const m = s.material as THREE.SpriteMaterial;
+      m.color.copy(deckCol);
+      m.opacity = deckA * 0.85;
     }
   }
 }

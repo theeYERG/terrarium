@@ -1,5 +1,6 @@
 // Soft procedural sound effects with WebAudio (no audio files). Nothing plays until the
 // first user click starts the AudioContext. Mute state is remembered.
+// The weather adds a rain bed, a gusting wind bed and thunder that arrives after the flash.
 
 export class Sound {
   private ctx: AudioContext | null = null;
@@ -7,6 +8,9 @@ export class Sound {
   private noiseBuf: AudioBuffer | null = null;
   private ambience: GainNode | null = null;
   private fireGain: GainNode | null = null;
+  private rainGain: GainNode | null = null;
+  private windGain: GainNode | null = null;
+  private rainAmt = 0;
   private lastPlay: Record<string, number> = {};
   muted = localStorage.getItem('terrarium-muted') === '1';
 
@@ -193,9 +197,69 @@ export class Sound {
     this.fireGain = ctx.createGain();
     this.fireGain.gain.value = 0;
     src.connect(ff).connect(this.fireGain).connect(this.master!);
+    // rain: hiss plus a softer low patter layer (volume follows the rain at the camera)
+    const rh = ctx.createBiquadFilter();
+    rh.type = 'highpass';
+    rh.frequency.value = 1100;
+    const rl = ctx.createBiquadFilter();
+    rl.type = 'lowpass';
+    rl.frequency.value = 7000;
+    this.rainGain = ctx.createGain();
+    this.rainGain.gain.value = 0;
+    src.connect(rh).connect(rl).connect(this.rainGain).connect(this.master!);
+    // wind: low band-passed noise, swept and gusting on its own slow LFOs
+    const wf = ctx.createBiquadFilter();
+    wf.type = 'bandpass';
+    wf.frequency.value = 260;
+    wf.Q.value = 1.4;
+    const wl = ctx.createOscillator();
+    wl.frequency.value = 0.13;
+    const wlg = ctx.createGain();
+    wlg.gain.value = 140;
+    wl.connect(wlg).connect(wf.frequency);
+    const gust = ctx.createGain();
+    gust.gain.value = 0.7;
+    const gl = ctx.createOscillator();
+    gl.frequency.value = 0.09;
+    const glg = ctx.createGain();
+    glg.gain.value = 0.3;
+    gl.connect(glg).connect(gust.gain);
+    this.windGain = ctx.createGain();
+    this.windGain.gain.value = 0;
+    src.connect(wf).connect(gust).connect(this.windGain).connect(this.master!);
     src.start();
     lfo.start();
+    wl.start();
+    gl.start();
     this.ambience = g;
+  }
+
+  /** Called each frame: how hard it's raining where the camera is (0..1) and the wind speed. */
+  setWeather(rain: number, wind: number) {
+    if (!this.ctx || !this.rainGain || !this.windGain) return;
+    const t = this.ctx.currentTime;
+    this.rainAmt = rain;
+    this.rainGain.gain.setTargetAtTime(rain * 0.11, t, 0.6);
+    this.windGain.gain.setTargetAtTime(Math.min(0.14, Math.max(0, wind - 1) * 0.016), t, 0.8);
+    // a few individual drops on leaves and puddles
+    if (rain > 0.15 && Math.random() < rain * 0.5 && this.ok('drop', 25)) {
+      this.noise(0.04, 'bandpass', 1800 + Math.random() * 2600, 2, 0.02 + Math.random() * 0.03 * this.rainAmt);
+    }
+  }
+
+  /** a lightning strike `distance` blocks away: a sharp crack (close) then a long rumble */
+  thunder(distance: number) {
+    if (!this.ok('thunder', 150)) return;
+    const v = Math.max(0.2, 1 - distance / 500);
+    const delay = Math.max(0.12, distance / 220) * 1000;
+    setTimeout(() => {
+      if (!this.ctx || this.muted) return;
+      if (distance < 160) this.noise(0.35, 'highpass', 1600, 0.6, 0.32 * v * v, 0.002, 500);
+      this.noise(3.6 + Math.random(), 'lowpass', 520, 0.7, 0.5 * v, 0.06, 55);
+      this.tone(48 + Math.random() * 12, 2.6, 0.3 * v, 'sine', 28);
+      // a second roll a moment later
+      setTimeout(() => { if (this.ctx && !this.muted) this.noise(2.4, 'lowpass', 300, 0.8, 0.25 * v, 0.3, 50); }, 500 + Math.random() * 600);
+    }, delay);
   }
 
   setDay(day: number) {

@@ -22,6 +22,7 @@ async function open(viewport = { width: 1440, height: 900 }, query = '') {
   await page.waitForFunction(() => window.__terrarium?.ready, null, { timeout: 60000 });
   await page.click('#enter');
   await page.waitForTimeout(1200);
+  await page.evaluate(() => window.__terrarium.climate({ weather: 0 })); // calm weather, so random rain cannot put out the test fires
   await page.evaluate(() => {
     const T = window.__terrarium;
     const mats = T.chunks.mats;
@@ -148,6 +149,107 @@ if (want('biomes')) {
   const r = await page.evaluate(() => ({ url: location.search, label: document.querySelector('.seed')?.textContent }));
   ok('the Tundra chip turns the island into a tundra', r.url.includes('biome=tundra') && /Tundra/.test(r.label ?? '') && errors.length === 0, `url ${r.url}, label "${r.label}"`);
   await ctx.close();
+}
+
+// ── weather and seasons ──
+if (want('weather')) {
+  const { page, ctx, errors } = await open();
+  const wait = (ms) => page.waitForTimeout(ms);
+  const fpsLog = [];
+  const sample = async () => fpsLog.push(Math.round(await page.evaluate(() => window.__fps)));
+  const state = () => page.evaluate(() => ({ c: window.__terrarium.climateState, line: document.querySelector('#brand .wx')?.textContent ?? '' }));
+  await page.evaluate(() => { const s = window.__terrarium.sky; s.running = false; s.time = 0.42; });
+
+  // rain over the island, then from close up
+  await page.evaluate(() => { window.__terrarium.climate({ weather: 2, season: 1 }); window.__terrarium.frameIsland(); });
+  await wait(9000);
+  await sample();
+  await page.screenshot({ path: 'tests/out/v3-weather-rain.png' });
+  const lake0 = await page.evaluate(() => window.__terrarium.info.lake);
+  await page.evaluate((l) => H.look(l[0], l[1] + 2, l[2], 42, 2.2, 0.35), lake0);
+  await wait(1500);
+  await page.screenshot({ path: 'tests/out/v3-weather-rain-close.png' });
+  const r1 = await state();
+  const here = await page.evaluate(() => window.__terrarium.weather.rainHere);
+  ok('rain sets in (particles, sky and the weather line)', r1.c.weather === 2 && r1.c.intensity > 0.7 && here > 0.35 && /Summer · Rain/.test(r1.line),
+    `intensity ${r1.c.intensity.toFixed(2)}, rain at the camera ${here.toFixed(2)}, line "${r1.line}"`);
+
+  // a thunderstorm picked from the Settings menu: wait for a bolt and catch it on screen
+  await page.click('#topbar button:nth-child(15)');
+  await page.selectOption('#wxsel', '3');
+  await page.evaluate(() => { document.activeElement?.blur(); window.__terrarium.frameIsland(); });
+  await page.keyboard.press('Escape');
+  const before = await page.evaluate(() => window.__terrarium.bolts);
+  let struck = true;
+  try { await page.waitForFunction((n) => window.__terrarium.bolts > n, before, { polling: 'raf', timeout: 45000 }); } catch { struck = false; }
+  await page.screenshot({ path: 'tests/out/v3-weather-storm.png' });
+  await wait(3000);
+  await sample();
+  await page.screenshot({ path: 'tests/out/v3-weather-storm-dark.png' });
+  const r2 = await page.evaluate(() => ({ bolts: window.__terrarium.bolts, thunder: window.__terrarium.eventCounts.thunder ?? 0, c: window.__terrarium.climateState }));
+  ok('the Settings menu brings a thunderstorm with lightning', struck && r2.thunder > 0 && r2.c.forced === 3,
+    `bolts drawn ${r2.bolts}, thunder events ${r2.thunder}, weather pinned to ${r2.c.forced}`);
+
+  // autumn: clear skies, orange and red crowns, leaves drifting down
+  await page.evaluate(() => window.__terrarium.climate({ weather: 0, season: 2 }));
+  await wait(10000);
+  const trees = await page.evaluate(() => window.__terrarium.trees);
+  const broadleaf = (t) => { for (let k = 0; k < t.length; k += 10) if ((t[k + 7] === 0 || t[k + 7] === 2) && t[k + 1] === 0) return [t[k + 4], t[k + 5], t[k + 6], t[k + 8]]; return null; };
+  const tree = broadleaf(trees);
+  if (tree) await page.evaluate(([x, y, z, h]) => H.look(x, y + h * 0.5, z, h * 3 + 12, Math.atan2(z - 64, x - 64), 0.3), tree);
+  await wait(2500);
+  await page.screenshot({ path: 'tests/out/v3-weather-autumn.png' });
+  await page.evaluate(() => window.__terrarium.frameIsland());
+  await wait(1200);
+  await page.screenshot({ path: 'tests/out/v3-weather-autumn-wide.png' });
+  const r3 = await state();
+  ok('holding autumn turns the year and the weather line', Math.floor(r3.c.yearT * 4) === 2 && r3.c.seasonLock === 2 && /Autumn/.test(r3.line), `yearT ${r3.c.yearT.toFixed(3)}, line "${r3.line}"`);
+
+  // spring blossom
+  await page.evaluate(() => window.__terrarium.climate({ season: 0 }));
+  if (tree) await page.evaluate(([x, y, z, h]) => H.look(x, y + h * 0.5, z, h * 3 + 12, Math.atan2(z - 64, x - 64), 0.3), tree);
+  await wait(2000);
+  await page.screenshot({ path: 'tests/out/v3-weather-spring.png' });
+
+  // winter: a snowstorm at 4x speed covers the island and freezes the lake
+  const lake = await page.evaluate(() => window.__terrarium.info.lake);
+  const ice0 = await page.evaluate(() => H.count(9));
+  await page.evaluate(() => { window.__terrarium.climate({ weather: 4, season: 3 }); window.__terrarium.send({ t: 'speed', v: 4 }); window.__terrarium.frameIsland(); });
+  await wait(15000);
+  await sample();
+  await page.screenshot({ path: 'tests/out/v3-weather-snow.png' });
+  await page.evaluate(() => window.__terrarium.climate({ weather: 0 }));
+  await wait(8000);
+  await page.evaluate((l) => H.look(l[0], l[1] + 1, l[2], 55, 2.2, 0.5), lake);
+  await wait(1500);
+  await page.screenshot({ path: 'tests/out/v3-weather-winter-lake.png' });
+  const r4 = await page.evaluate(() => ({ c: window.__terrarium.climateState, ice: H.count(9) }));
+  await page.evaluate(() => window.__terrarium.send({ t: 'speed', v: 1 }));
+  ok('winter snow covers the island and the lake freezes', r4.c.snowAmt > 0.5 && r4.ice > ice0 + 50,
+    `snow cover ${r4.c.snowAmt.toFixed(2)} down to y ${r4.c.snowFloor.toFixed(1)}, ice cells ${ice0} -> ${r4.ice}`);
+  ok('no page errors in any weather, frame rate holds', errors.length === 0 && Math.min(...fpsLog) >= 20, `fps samples ${fpsLog.join(', ')}${errors.length ? ', errors: ' + errors.slice(0, 2).join(' | ') : ''}`);
+  await ctx.close();
+
+  // an aurora over the tundra at night
+  {
+    const { page, ctx, errors } = await open({ width: 1440, height: 900 }, '?seed=20261125&biome=tundra');
+    await page.evaluate(() => { const s = window.__terrarium.sky; s.running = false; s.time = 0.0; H.look(64, 38, 64, 125, 2.4, 0.1); });
+    await page.waitForTimeout(9000);
+    await page.screenshot({ path: 'tests/out/v3-weather-aurora.png' });
+    const a = await page.evaluate(() => window.__terrarium.weather.auroraMat.uniforms.uStrength.value);
+    ok('an aurora lights up the tundra night', a > 0.5 && errors.length === 0, `aurora strength ${a.toFixed(2)}`);
+    await ctx.close();
+  }
+  // a sandstorm in the desert
+  {
+    const { page, ctx, errors } = await open({ width: 1440, height: 900 }, '?seed=20261125&biome=desert');
+    await page.evaluate(() => { window.__terrarium.climate({ weather: 5 }); const s = window.__terrarium.sky; s.running = false; s.time = 0.45; });
+    await page.waitForTimeout(9000);
+    await page.screenshot({ path: 'tests/out/v3-weather-sandstorm.png' });
+    const d = await page.evaluate(() => ({ c: window.__terrarium.climateState, dust: window.__terrarium.weather.dustA }));
+    ok('a sandstorm sweeps over the desert', d.c.weather === 5 && d.dust > 0.5 && errors.length === 0, `intensity ${d.c.intensity.toFixed(2)}, dust ${d.dust.toFixed(2)}`);
+    await ctx.close();
+  }
 }
 
 await browser.close();

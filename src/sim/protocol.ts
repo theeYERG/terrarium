@@ -45,6 +45,8 @@ export type ToMain =
     newChunks: ChunkSpawn[];
     events: SimEvent[];
     lights: number[]; // x,y,z,intensity,fire * n
+    /** weather and seasons: see Climate.pack() */
+    climate: number[];
     simTime: number;
     stats: FrameStats;
   }
@@ -66,4 +68,6 @@ export type ToWorker =
   | { t: 'inspect'; x: number; y: number; z: number }
   | { t: 'save' }
   | { t: 'load'; data: Uint8Array }
-  | { t: 'bench'; ticks: number };
+  | { t: 'bench'; ticks: number }
+  /** weather / season: -1 = automatic; yearLength in seconds */
+  | { t: 'climate'; weather?: number; season?: number; yearLength?: number };

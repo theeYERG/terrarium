@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { CHUNKS, CS, CX, CZ, LAYER, SX, VOLUME } from '../sim/constants.ts';
 import { State, T_STATE } from '../sim/materials.ts';
 import type { ChunkMesh, LiquidBuffers, TerrainBuffers } from '../sim/mesher.ts';
+import { SNOW_GLSL, seasonUniforms } from './weather.ts';
 
 export const terrainUniforms = {
   uSimTime: { value: 0 },
@@ -36,7 +37,10 @@ function makeTerrainMaterial() {
     sh.uniforms.uSimTime = terrainUniforms.uSimTime;
     sh.uniforms.uTime = terrainUniforms.uTime;
     sh.uniforms.uNight = terrainUniforms.uNight;
+    Object.assign(sh.uniforms, seasonUniforms);
     sh.vertexShader = /* glsl */ `
+      varying vec3 vSW;
+      varying vec3 vWN;
       attribute vec3 aCol0;
       attribute float aChange;
       attribute vec4 aAux;
@@ -53,14 +57,32 @@ function makeTerrainMaterial() {
         vColor.rgb = mix(s2l(aCol0), s2l(color.rgb), tt);
         vGlow = aAux.x / 255.0;
         vMat = aAux.y;
+        vWN = normal; // chunks are only ever moved, never turned
       }
-    `);
-    sh.fragmentShader = /* glsl */ `
+    `).replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvSW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = SNOW_GLSL + /* glsl */ `
       varying float vGlow;
       varying float vMat;
+      varying vec3 vSW;
+      varying vec3 vWN;
       uniform float uTime;
       uniform float uNight;
-    ` + sh.fragmentShader.replace('#include <emissivemap_fragment>', /* glsl */ `
+      float gWet = 0.0;
+    ` + sh.fragmentShader.replace('#include <color_fragment>', /* glsl */ `
+      #include <color_fragment>
+      {
+        // the seasons tint the grass; snow settles on flat ground above the snow line
+        // (not on anything glowing hot); rain darkens the ground and makes it shine
+        float grass = 1.0 - smoothstep(0.0, 0.6, abs(vMat - 3.0));
+        diffuseColor.rgb *= mix(vec3(1.0), uGreen, grass);
+        vec3 wn = normalize(vWN);
+        float sc = snowCover(vSW, wn) * (1.0 - step(0.02, vGlow));
+        diffuseColor.rgb = mix(diffuseColor.rgb, SNOW_COL, sc);
+        gWet = uWet * smoothstep(0.1, 0.6, wn.y) * (1.0 - sc);
+        diffuseColor.rgb *= 1.0 - gWet * 0.3;
+      }
+    `).replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.3, gWet);')
+      .replace('#include <emissivemap_fragment>', /* glsl */ `
       #include <emissivemap_fragment>
       if (abs(vMat - 33.0) < 0.5) {
         // crystals: a soft inner glow that pulses slowly and shines at night

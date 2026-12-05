@@ -32,6 +32,9 @@ export class Gas {
   n = 0;
   fireCount = 0;
   rockets = 0;
+  /** the weather's wind (cells per second), set by the climate */
+  windX = 0;
+  windZ = 0;
 
   constructor(w: World) {
     this.w = w;
@@ -72,6 +75,20 @@ export class Gas {
     if (this.n > n) this.scenery[this.n - 1] = 1;
   }
 
+  /** rain on a fire: the flames within r of (x, y, z) die down into wisps of steam */
+  douse(x: number, y: number, z: number, r: number) {
+    const r2 = r * r;
+    for (let k = 0; k < this.n; k++) {
+      if (this.type[k] !== GAS_FIRE) continue;
+      const dx = this.x[k] - x, dy = this.y[k] - y, dz = this.z[k] - z;
+      if (dx * dx + dy * dy + dz * dz > r2) continue;
+      this.type[k] = GAS_STEAM;
+      this.scenery[k] = 1;
+      this.temp[k] = 60;
+      this.life[k] = this.max[k] = 0.6 + this.w.rng.next() * 0.6;
+    }
+  }
+
   private removeAt(k: number) {
     const l = --this.n;
     if (k === l) return;
@@ -109,7 +126,13 @@ export class Gas {
       const sw = this.type[k] === GAS_SPARK ? 0.3 : this.type[k] === GAS_ROCKET ? 1.6 : 2.4;
       this.vx[k] += Math.sin(time * 1.3 + s + this.y[k] * 0.35) * sw * dt;
       this.vz[k] += Math.cos(time * 1.1 + s * 1.7 + this.x[k] * 0.3) * sw * dt;
-      const dr = Math.exp(-DRAG[this.type[k]] * dt);
+      // the wind carries fire, smoke, steam and frost along (sparks and rockets are too quick to notice)
+      const tk = this.type[k];
+      if (tk !== GAS_SPARK && tk !== GAS_ROCKET) {
+        this.vx[k] += this.windX * dt * 0.8;
+        this.vz[k] += this.windZ * dt * 0.8;
+      }
+      const dr = Math.exp(-DRAG[tk] * dt);
       this.vx[k] *= dr; this.vz[k] *= dr;
       if (this.type[k] !== GAS_SPARK && this.type[k] !== GAS_ROCKET) this.vy[k] *= dr;
       const nx = this.x[k] + this.vx[k] * dt, ny = this.y[k] + this.vy[k] * dt, nz = this.z[k] + this.vz[k] * dt;

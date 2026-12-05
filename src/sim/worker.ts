@@ -3,6 +3,7 @@
 // (surface nets), keeps the physics colliders in sync, and streams meshes, rigid bodies,
 // droplets, gas particles, trees, events and light clusters to the main thread.
 
+import type { ClimateSave } from './climate.ts';
 import { BASE_TPS, CHUNKS, CX, CZ, LAYER, SX, SY, SZ } from './constants.ts';
 import { GAS_FIRE } from './gas.ts';
 import { DESERT } from './biomes.ts';
@@ -153,7 +154,7 @@ function postFrame() {
   const { lights, fire } = lightClusters();
   const events = world.events.splice(0, world.events.length);
   post({
-    t: 'frame', tick: world.tick, bodies, drops, gas, trees, newChunks, events, lights, simTime: world.time,
+    t: 'frame', tick: world.tick, bodies, drops, gas, trees, newChunks, events, lights, climate: s.climate.pack(), simTime: world.time,
     stats: {
       tps, tickMs: tickMsAvg, meshMs: meshMsAvg, liquidMs: liquidMsAvg, physicsMs: physMsAvg,
       awake: s.stats.awake, heated: s.stats.heated, bodies: s.physics.bodies.length, drops: s.liquids.n,
@@ -163,21 +164,24 @@ function postFrame() {
 }
 
 function extras() {
-  return JSON.stringify({ trees: sim!.trees.list, decor, biome: world.biome, vents: sim!.vents });
+  return JSON.stringify({ trees: sim!.trees.list, decor, biome: world.biome, vents: sim!.vents, climate: sim!.climate.save() });
 }
 
-function restoreExtras(json: string | null) {
+/** keepClock: an undo keeps the current time of year and weather (a loaded save brings its own) */
+function restoreExtras(json: string | null, keepClock = false) {
   try {
-    const e = JSON.parse(json || '{}') as { trees?: TreeState[]; decor?: DecorSpec[]; biome?: number; vents?: number[][] };
+    const e = JSON.parse(json || '{}') as { trees?: TreeState[]; decor?: DecorSpec[]; biome?: number; vents?: number[][]; climate?: Partial<ClimateSave> };
     sim!.trees.restore(e.trees ?? []);
     decor = e.decor ?? [];
     // older saves have no biome: they were all meadows
     world.setBiome(e.biome ?? 0);
     sim!.vents = e.vents ?? [];
+    sim!.climate.restore(e.climate, keepClock);
   } catch {
     sim!.trees.restore([]);
     decor = [];
     sim!.vents = [];
+    sim!.climate.restore(undefined, keepClock);
   }
 }
 
@@ -208,6 +212,7 @@ function flatSlab() {
   sim!.trees.set([]);
   sim!.vents = [];
   decor = [];
+  sim!.climate.islandReady();
 }
 
 function resetAfterJump() {
@@ -287,6 +292,7 @@ function handle(msg: ToWorker) {
       if (restored !== null) restoreExtras(restored);
       else {
         const isl = generateIsland(world, msg.seed, msg.biome);
+        s.climate.islandReady();
         s.trees.set(isl.trees);
         s.vents = isl.vents;
         decor = isl.decor;
@@ -304,6 +310,7 @@ function handle(msg: ToWorker) {
       pushUndo();
       s.resetDynamics();
       const isl = generateIsland(world, msg.seed, msg.biome);
+      s.climate.islandReady();
       s.trees.set(isl.trees);
       s.vents = isl.vents;
       decor = isl.decor;
@@ -327,7 +334,7 @@ function handle(msg: ToWorker) {
     case 'undo': {
       const snap = undo.pop();
       if (snap) {
-        restoreExtras(restore(snap));
+        restoreExtras(restore(snap), true);
         resetAfterJump();
         meshDirty(400); // show the restored chunks right away
         post({ t: 'ready', seed: world.seed, biome: world.biome, info: null, decor });
@@ -359,6 +366,9 @@ function handle(msg: ToWorker) {
       else { restoreExtras(ex); resetAfterJump(); meshDirty(400); post({ t: 'ready', seed: world.seed, biome: world.biome, info: null, decor }); }
       break;
     }
+    case 'climate':
+      s.climate.set(msg);
+      break;
     case 'bench': {
       const t = performance.now();
       for (let k = 0; k < msg.ticks; k++) s.step();
@@ -379,6 +389,7 @@ ctx.onmessage = (ev: MessageEvent<ToWorker>) => {
 
 initPhysics().then(() => {
   sim = new Simulator(world);
+  sim.climate.enabled = true;
   for (const m of pending.splice(0)) handle(m);
   loop();
 });

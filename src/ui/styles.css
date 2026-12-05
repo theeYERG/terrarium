@@ -48,6 +48,8 @@ canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
 #brand .logo { width: 26px; height: 26px; }
 #brand .name { font-weight: 700; letter-spacing: 0.06em; font-size: 15px; }
 #brand .seed { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+#brand .wx { font-size: 11px; color: var(--text); opacity: 0.8; margin-top: 1px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#brand .wx:empty { display: none; }
 
 #stats {
   position: absolute; top: 74px; left: 18px; padding: 10px 14px; font-size: 11.5px; line-height: 1.55;
@@ -153,7 +155,12 @@ button.ib:disabled { opacity: 0.35; cursor: default; }
 @keyframes toast { 0% { opacity: 0; transform: translateY(-8px); } 10%, 80% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-6px); } }
 
 /* popovers */
-.pop { position: absolute; top: 72px; right: 18px; padding: 14px 16px; width: 270px; font-size: 13px; }
+.pop { position: absolute; top: 72px; right: 18px; padding: 14px 16px; width: 270px; font-size: 13px; max-height: calc(100vh - 90px); overflow-y: auto; }
+.pop select {
+  background: rgba(0, 0, 0, 0.25); border: 1px solid var(--stroke); color: var(--text); border-radius: 8px;
+  padding: 5px 8px; font: inherit; font-size: 12.5px; cursor: pointer; max-width: 140px;
+}
+.pop select option { background: #1b2232; color: var(--text); }
 .pop h3 { margin: 0 0 10px; font-size: 13px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
 .pop label.row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; cursor: pointer; }
 .pop input[type='range'] { width: 130px; accent-color: var(--accent); }
@@ -230,7 +237,7 @@ button.ib:disabled { opacity: 0.35; cursor: default; }
   #topbar .desk, #topbar .sep { display: none; }
   button.ib { width: 32px; height: 34px; }
   #brand { top: 10px; left: 8px; padding: 8px; }
-  #brand .name, #brand .seed { display: none; }
+  #brand .name, #brand .seed, #brand .wx { display: none; }
   #toasts { bottom: 170px; width: 90vw; }
   .toast { text-align: center; }
   #stats { top: 60px; left: 8px; }

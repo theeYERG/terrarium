@@ -1,6 +1,8 @@
 // Headless simulation tests (v2): run with `npm run test:sim` (plain Node, no browser).
 // Each test builds a small scene, runs ticks, and checks the physics/chemistry.
 
+import { DESERT } from '../src/sim/biomes.ts';
+import { F_SEASON, WX_CLEAR, WX_RAIN, WX_SNOW, WX_STORM } from '../src/sim/climate.ts';
 import { CHUNKS, idx, LAYER, VOLUME } from '../src/sim/constants.ts';
 import { generateIsland } from '../src/sim/generate.ts';
 import { M } from '../src/sim/materials.ts';
@@ -9,7 +11,7 @@ import { initPhysics } from '../src/sim/physics.ts';
 import { Simulator } from '../src/sim/simulate.ts';
 import { decodeWorld, encodeWorld } from '../src/sim/snapshot.ts';
 import { applyTool } from '../src/sim/tools.ts';
-import { TREE_BURNT, TREE_FALLEN } from '../src/sim/trees.ts';
+import { TREE_BURNING, TREE_BURNT, TREE_FALLEN } from '../src/sim/trees.ts';
 import { World } from '../src/sim/world.ts';
 
 await initPhysics();
@@ -448,6 +450,114 @@ function runEvents(w: World, sim: Simulator, n: number, seen: Record<string, num
   const isl = generateIsland(a, 42);
   check('meadow: the default island is unchanged', isl.biome === 0 && isl.trees.length >= 15 && count(a, M.SANDSTONE) === 0 && a.ambient[34] < 20.5 && a.ambient[34] > 15,
     `${isl.trees.length} trees, air ${a.ambient[34].toFixed(1)} °C`);
+}
+
+// 21. Weather and seasons: winter freezes the lake and snows the island white, spring thaws it,
+// rain puts fires out and fills the holes you dig, storms throw lightning, the desert sun dries puddles
+{
+  const w = new World();
+  const sim = new Simulator(w);
+  const cl = sim.climate;
+  cl.enabled = true;
+  const isl = generateIsland(w, 42);
+  cl.islandReady();
+  sim.trees.set(isl.trees);
+  for (let c = 0; c < CHUNKS; c++) sim.physics.setTerrain(c, meshChunk(w, c).collider);
+  run(w, sim, 150);
+  const snow0 = count(w, M.SNOW);
+  const water0 = liquidMass(w, M.WATER);
+  const seasonIce = () => { let n = 0; for (let i = 0; i < VOLUME; i++) if (w.mat[i] === M.ICE && (w.flags[i] & F_SEASON)) n++; return n; };
+  // deep winter: the whole island cools in one step, without waking anything up
+  cl.set({ season: 3, weather: WX_CLEAR });
+  let awakeBefore = 0;
+  for (let c = 0; c < CHUNKS; c++) if (w.awake[c]) awakeBefore++;
+  let worst = 0;
+  for (let k = 0; k < 31; k++) { const t = performance.now(); sim.step(); worst = Math.max(worst, performance.now() - t); }
+  let awakeAfter = 0;
+  for (let c = 0; c < CHUNKS; c++) if (w.awake[c]) awakeAfter++;
+  check('winter cools the whole island at once, cheaply and without waking chunks', w.ambient[34] < -1 && awakeAfter <= awakeBefore + 2 && worst < 25,
+    `lake air ${w.ambient[34].toFixed(1)} °C, awake chunks ${awakeBefore} -> ${awakeAfter}, slowest tick ${worst.toFixed(1)} ms`);
+  cl.set({ weather: WX_SNOW });
+  run(w, sim, 1200);
+  const ice1 = seasonIce();
+  check('winter: the lake freezes over and snow covers the island', ice1 > 150 && cl.snowAmt > 0.6 && cl.snowFloor < 34 && count(w, M.SNOW) >= snow0 * 0.98,
+    `${ice1} cells of new ice, snow cover ${(cl.snowAmt * 100).toFixed(0)}% down to y ${cl.snowFloor.toFixed(1)}`);
+  // spring into summer: the ice thaws back into lake water, the snow retreats uphill, the peak keeps its own snow
+  const floor1 = cl.snowFloor;
+  cl.set({ season: 1, weather: WX_CLEAR });
+  run(w, sim, 1200);
+  check('summer: the lake thaws and the snow melts back up the mountain', seasonIce() < ice1 * 0.05 && liquidMass(w, M.WATER) > water0 * 0.85 && cl.snowFloor > floor1 + 8 && count(w, M.SNOW) >= snow0 * 0.98,
+    `ice ${ice1} -> ${seasonIce()}, water ${water0.toFixed(0)} -> ${liquidMass(w, M.WATER).toFixed(0)}, snow line ${floor1.toFixed(1)} -> ${cl.snowFloor.toFixed(1)}, peak snow ${snow0} -> ${count(w, M.SNOW)}`);
+  // save and load: the air comes back at the season the cells were saved in
+  const enc = encodeWorld(w, JSON.stringify({ climate: cl.save() }));
+  const w2 = new World();
+  const sim2 = new Simulator(w2);
+  const extra = JSON.parse(decodeWorld(w2, enc)!);
+  w2.setBiome(0);
+  sim2.climate.restore(extra.climate, false);
+  check('a saved game keeps its season', Math.abs(w2.ambient[34] - w.ambient[34]) < 0.01 && sim2.climate.seasonLock === 1, `air ${w.ambient[34].toFixed(2)} vs ${w2.ambient[34].toFixed(2)} °C`);
+}
+{
+  // rain on a burning tree, and the same tree in dry weather
+  const burn = (weather: number) => {
+    const { w, sim } = fresh();
+    slab(w, 10, M.STONE);
+    sim.climate.enabled = true;
+    sim.climate.set({ weather, season: 1 });
+    sim.trees.set([{ id: 1, x: 64.5, y: 11, z: 64.5, h: 7, kind: 0, seed: 3 }]);
+    const t = sim.trees.list[0];
+    t.onFire = true;
+    t.state = TREE_BURNING;
+    run(w, sim, 600);
+    return { t, doused: sim.climate.doused };
+  };
+  const wet = burn(WX_RAIN), dry = burn(WX_CLEAR);
+  check('rain puts out a burning tree before it burns down', !wet.t.onFire && wet.t.burn < 0.9 && dry.t.burn >= 0.99,
+    `in the rain: burnt ${(wet.t.burn * 100).toFixed(0)}% and ${wet.t.onFire ? 'still burning' : 'out'}; dry weather: burnt ${(dry.t.burn * 100).toFixed(0)}%`);
+}
+{
+  // a pit dug into a field fills with rain; the open field around it stays dry
+  const { w, sim } = fresh();
+  slab(w, 10, M.GRASS);
+  for (let z = 62; z <= 65; z++) for (let x = 62; x <= 65; x++) for (let y = 9; y <= 10; y++) w.set(idx(x, y, z), M.AIR);
+  sim.climate.enabled = true;
+  sim.climate.set({ weather: WX_RAIN, season: 1 });
+  run(w, sim, 1500);
+  let pit = 0, outside = 0;
+  for (let i = 0; i < VOLUME; i++) {
+    if (w.mat[i] !== M.WATER) continue;
+    const x = i & 127, z = (i >> 7) & 127;
+    if (x >= 62 && x <= 65 && z >= 62 && z <= 65) pit += w.mass[i]; else outside += w.mass[i];
+  }
+  check('rain fills a dug pit, the open field stays dry', pit > 1.5 && outside < 0.5, `water in the pit ${pit.toFixed(2)}, elsewhere ${outside.toFixed(2)}`);
+}
+{
+  // a storm over a sandy plain: lightning strikes and fuses sand into glass
+  const { w, sim } = fresh();
+  slab(w, 10, M.SAND);
+  sim.climate.enabled = true;
+  sim.climate.set({ weather: WX_STORM, season: 1 });
+  const seen: Record<string, number> = {};
+  runEvents(w, sim, 900, seen);
+  check('storms throw lightning that turns sand to glass', sim.climate.strikes >= 1 && (seen.thunder ?? 0) >= 1 && count(w, M.GLASS) > 0,
+    `${sim.climate.strikes} strikes, ${seen.thunder ?? 0} thunder events, ${count(w, M.GLASS)} glass cells`);
+}
+{
+  // a puddle in the desert sun dries up; the same puddle on a rainy day doesn't
+  const puddle = (weather: number) => {
+    const w = new World();
+    w.setBiome(DESERT);
+    w.clear();
+    const sim = new Simulator(w);
+    slab(w, 10, M.STONE);
+    for (let z = 63; z <= 65; z++) for (let x = 63; x <= 65; x++) w.set(idx(x, 11, z), M.WATER, w.ambient[11], 0, 0, 0.25);
+    sim.climate.enabled = true;
+    sim.climate.set({ weather, season: 1 });
+    run(w, sim, 1300);
+    return liquidMass(w, M.WATER);
+  };
+  const sun = puddle(WX_CLEAR), rain = puddle(WX_RAIN);
+  check('the desert sun dries a puddle up (but not while it rains)', sun < 0.2 && rain > 2, `left after 43 s: sunny ${sun.toFixed(2)}, rainy ${rain.toFixed(2)}`);
 }
 
 console.log(failed ? `\n${failed} test(s) failed` : '\nAll simulation tests passed');

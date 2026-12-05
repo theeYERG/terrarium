@@ -7,6 +7,7 @@
 //   5. slow random ticks (grass growth, mud drying)
 //   6. gas particles, trees, rigid bodies, structural collapse
 
+import { Climate, F_SEASON } from './climate.ts';
 import { BASE_TPS, CHUNKS, CS, CX, CY, CZ, LAYER, SX, SY, SZ, VOLUME } from './constants.ts';
 import { FIREWORK_COLORS, Gas, GAS_FIRE, GAS_FROST, GAS_ROCKET, GAS_SMOKE, GAS_SPARK, GAS_STEAM } from './gas.ts';
 import { Liquids, nb } from './liquids.ts';
@@ -40,6 +41,7 @@ export class Simulator {
   physics: Physics;
   trees: Trees;
   structure: Structure;
+  climate: Climate;
   stats: TickStats = { awake: 0, heated: 0, tickMs: 0, liquidMs: 0, physicsMs: 0 };
   private order = new Int32Array(CHUNKS);
   private heatMask = new Uint8Array(CHUNKS);
@@ -57,6 +59,7 @@ export class Simulator {
     this.physics = new Physics(w);
     this.trees = new Trees(w, this.gas, this.physics);
     this.structure = new Structure(w, this.physics);
+    this.climate = new Climate(w, this.gas, this.trees);
   }
 
   /** smoke and steam vents from the island generator: x, y, z, type (0 smoke, 1 steam), [alive] */
@@ -152,6 +155,7 @@ export class Simulator {
     this.stats.heated = heated;
 
     this.randomTicks(2500);
+    this.climate.step(dt);
     this.gas.step(dt);
     this.ventTick();
     this.trees.update(dt);
@@ -512,6 +516,9 @@ export class Simulator {
           if (nt - a < 0.05 && a - nt < 0.05) nt = a;
           if (m === M.LAVA && (flags[i] & F_SOURCE) && nt < 1200) nt = 1200;
           if (m === M.AIR && nt > 2600) nt = 2600;
+          // the island's own snowfields and glaciers only melt from real heat (fire, lava, the
+          // heat tool), not from mild air creeping in, so the snowy peak lives through the summer
+          if ((m === M.SNOW || m === M.ICE) && nt > -1 && nt - T < 1.5 && !(flags[i] & F_SEASON)) nt = Math.min(nt, Math.max(T, -1));
           temp[i] = nt;
           const dev = nt > a ? nt - a : a - nt;
           if (dev > maxDev) maxDev = dev;
@@ -531,7 +538,7 @@ export class Simulator {
                 if (rng.next() < 0.6) this.gas.spawn(GAS_STEAM, x + rng.next(), y + 0.9, z + rng.next(), 0, 2);
                 if (w.mass[i] < 0.02) w.set(i, M.AIR, 105); else w.wakeLiquid(i);
               } else if (nt < -0.5 && rng.next() < 0.08) {
-                w.set(i, M.ICE, nt, 0, 0, Math.max(40, Math.min(255, Math.round(w.mass[i] * 255))));
+                w.set(i, M.ICE, nt, 0, F_SEASON, Math.max(40, Math.min(255, Math.round(w.mass[i] * 255))));
                 w.event({ t: 'puff', x: x + 0.5, y: y + 0.8, z: z + 0.5, c: 0xdff4ff });
               }
             } else if (m === M.LAVA) {

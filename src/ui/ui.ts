@@ -1,5 +1,6 @@
 // Vanilla DOM UI: glass toolbar, material palette, top bar, settings, help, tooltips,
-// inspect panel, toasts and keyboard shortcuts.
+// inspect panel, toasts and keyboard shortcuts. The brand box also shows the season,
+// weather and temperature; Settings can pin the weather or the season.
 
 import { BIOME_INFO, BIOMES } from '../sim/biomes.ts';
 import { M, MATERIALS, PALETTE, STATE_NAMES } from '../sim/materials.ts';
@@ -29,7 +30,16 @@ export interface UIActions {
   setDayLength(s: number): void;
   setBloom(on: boolean): void;
   setShadows(on: boolean): void;
+  /** -1 = the weather changes on its own, else one of WEATHER_LABELS */
+  setWeather(w: number): void;
+  /** -1 = the year turns, else hold one of SEASON_LABELS */
+  setSeason(s: number): void;
+  /** seconds for a whole year */
+  setYearLength(s: number): void;
 }
+
+export const WEATHER_LABELS = ['Clear', 'Cloudy', 'Rain', 'Storm', 'Snow', 'Sandstorm'];
+export const SEASON_LABELS = ['Spring', 'Summer', 'Autumn', 'Winter'];
 
 export const TOOLS: { id: ToolName; name: string; key: string; desc: string }[] = [
   { id: 'add', name: 'Add', key: 'B', desc: 'Place the selected material on the surface you click.' },
@@ -63,6 +73,10 @@ export class UI {
   private settings!: HTMLElement;
   private help!: HTMLElement;
   private seedLabel!: HTMLElement;
+  private wxLabel!: HTMLElement;
+  private wxSelect!: HTMLSelectElement;
+  private seasonSelect!: HTMLSelectElement;
+  private yearSlider!: HTMLInputElement;
   private seedInput!: HTMLInputElement;
   private biomeChips: HTMLButtonElement[] = [];
   private biomeDesc!: HTMLElement;
@@ -93,8 +107,9 @@ export class UI {
     const brand = document.createElement('div');
     brand.id = 'brand';
     brand.className = 'glass';
-    brand.innerHTML = `<svg class="logo" viewBox="0 0 64 64">${LOGO}</svg><div><div class="name">TERRARIUM</div><div class="seed"></div></div>`;
+    brand.innerHTML = `<svg class="logo" viewBox="0 0 64 64">${LOGO}</svg><div><div class="name">TERRARIUM</div><div class="seed"></div><div class="wx"></div></div>`;
     this.seedLabel = brand.querySelector('.seed')!;
+    this.wxLabel = brand.querySelector('.wx')!;
     hud.appendChild(brand);
 
     this.stats = document.createElement('div');
@@ -197,6 +212,10 @@ export class UI {
       <label class="row">Day / night cycle <input type="checkbox" id="cyc" checked></label>
       <label class="row">Time of day <input type="range" id="tod" min="0" max="1" step="0.001"></label>
       <label class="row">Day length <input type="range" id="dl" min="60" max="900" step="30" value="360"></label>
+      <h3 style="margin-top:16px">Weather</h3>
+      <label class="row">Weather <select id="wxsel"><option value="-1">Changes by itself</option>${WEATHER_LABELS.map((n, i) => `<option value="${i}">${n}</option>`).join('')}</select></label>
+      <label class="row">Season <select id="seasel"><option value="-1">Year turns</option>${SEASON_LABELS.map((n, i) => `<option value="${i}">${n} (hold)</option>`).join('')}</select></label>
+      <label class="row">Year length <input type="range" id="yl" min="120" max="1800" step="60" value="720"></label>
       <h3 style="margin-top:16px">Visuals</h3>
       <label class="row">Tilt-shift miniature <input type="checkbox" id="tilt" checked></label>
       <label class="row">Bloom glow <input type="checkbox" id="bloom" checked></label>
@@ -240,6 +259,12 @@ export class UI {
     this.timeSlider.addEventListener('input', () => this.a.setTime(parseFloat(this.timeSlider.value)));
     const dl = this.settings.querySelector<HTMLInputElement>('#dl')!;
     dl.addEventListener('input', () => this.a.setDayLength(parseFloat(dl.value)));
+    this.wxSelect = this.settings.querySelector('#wxsel')!;
+    this.wxSelect.addEventListener('change', () => this.a.setWeather(parseInt(this.wxSelect.value, 10)));
+    this.seasonSelect = this.settings.querySelector('#seasel')!;
+    this.seasonSelect.addEventListener('change', () => this.a.setSeason(parseInt(this.seasonSelect.value, 10)));
+    this.yearSlider = this.settings.querySelector('#yl')!;
+    this.yearSlider.addEventListener('input', () => this.a.setYearLength(parseFloat(this.yearSlider.value)));
 
     // help
     this.help = document.createElement('div');
@@ -301,7 +326,8 @@ export class UI {
 
   private keys() {
     window.addEventListener('keydown', (e) => {
-      if ((e.target as HTMLElement).tagName === 'INPUT') return;
+      const tag = (e.target as HTMLElement).tagName;
+      if (tag === 'INPUT' || tag === 'SELECT') return;
       const k = e.key.toLowerCase();
       const ctrl = e.ctrlKey || e.metaKey;
       if (ctrl && k === 'z') { e.preventDefault(); this.a.undo(); return; }
@@ -419,6 +445,17 @@ export class UI {
     this.biomeChips.forEach((c, i) => c.classList.toggle('on', i === b));
     if (this.biomeDesc) this.biomeDesc.textContent = BIOME_INFO[b].desc;
     this.seedLabel.textContent = `${BIOME_INFO[b].name} · seed ${this.seed}`;
+  }
+  /** the weather line under the island name, e.g. "Summer · Rain · 18 °C" */
+  setWeather(text: string) {
+    if (this.wxLabel.textContent !== text) this.wxLabel.textContent = text;
+  }
+  /** keep the weather settings in step with the world (after loading a save, say) */
+  syncClimate(forced: number, seasonLock: number, yearLength: number) {
+    const active = document.activeElement;
+    if (active !== this.wxSelect) this.wxSelect.value = String(forced);
+    if (active !== this.seasonSelect) this.seasonSelect.value = String(seasonLock);
+    if (active !== this.yearSlider) this.yearSlider.value = String(yearLength);
   }
   setStats(html: string) {
     if (!this.stats.classList.contains('hidden')) this.stats.innerHTML = html;
