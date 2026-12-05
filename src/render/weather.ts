@@ -279,6 +279,10 @@ export class WeatherFX {
   rainHere = 0;
   /** lightning bolts drawn so far (for the tests) */
   bolts = 0;
+  /** how brightly the aurora shines (0..1) */
+  get auroraLevel(): number { return this.auroraMat.uniforms.uStrength.value as number; }
+  /** a shooting star is crossing the sky right now */
+  get shootingStar(): boolean { return this.starAge >= 0; }
   private rain: THREE.Mesh;
   private snow: THREE.Mesh;
   private dust: THREE.Mesh;

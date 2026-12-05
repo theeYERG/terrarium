@@ -1,5 +1,6 @@
 // v3 feature checks in a real browser: new materials (fireworks, thermite, liquid nitrogen,
-// crystal), biomes, weather, life, animals and the god powers, with screenshots into tests/out/. Usage: node tests/e2e-v3.mjs [url]
+// crystal), biomes, weather, life, animals, the god powers and the extras (journal, photo mode, walk
+// mode, music, rainbow), with screenshots into tests/out/. Usage: node tests/e2e-v3.mjs [url] [section]
 // Needs `npm run dev -- --port 5179` running and Google Chrome installed.
 
 import { mkdirSync } from 'node:fs';
@@ -175,7 +176,7 @@ if (want('weather')) {
     `intensity ${r1.c.intensity.toFixed(2)}, rain at the camera ${here.toFixed(2)}, line "${r1.line}"`);
 
   // a thunderstorm picked from the Settings menu: wait for a bolt and catch it on screen
-  await page.click('#topbar button:nth-child(15)');
+  await page.click('#btn-settings');
   await page.selectOption('#wxsel', '3');
   await page.evaluate(() => { document.activeElement?.blur(); window.__terrarium.frameIsland(); });
   await page.keyboard.press('Escape');
@@ -463,6 +464,211 @@ if (want('powers')) {
   ok('a volcano rises out of the ground and erupts lava', cone - vo[1] >= 8 && lava > 10, `the cone stands ${cone - vo[1]} blocks high, ${lava} lava cells`);
   ok('no page errors with the powers, and the frame rate holds', errors.length === 0 && Math.min(...fpsLog) >= 25,
     `fps ${fpsLog.join(', ')}${errors.length ? ', errors: ' + errors.slice(0, 3).join(' | ') : ''}`);
+  await ctx.close();
+}
+
+// ── extras: the journal, photo mode, walk mode, the music and the rainbow ──
+if (want('extras')) {
+  const { page, ctx, errors } = await open();
+  const wait = (ms) => page.waitForTimeout(ms);
+  await page.evaluate(() => window.__terrarium.journal.reset());
+
+  // the journal: J opens it, thirty things to find, all still hidden
+  await page.keyboard.press('j');
+  await wait(300);
+  const j0 = await page.evaluate(() => ({
+    open: window.__terrarium.journal.isOpen, cards: document.querySelectorAll('.journal .card').length,
+    locked: document.querySelectorAll('.journal .card.locked').length,
+  }));
+  await page.keyboard.press('Escape');
+  // light a little pile of fireworks: when a rocket bursts, the journal notes it with a toast
+  const [fx, fy, fz] = await page.evaluate(() => H.flat(2));
+  await page.evaluate(([x, y, z]) => { for (let k = 0; k < 3; k++) H.apply('add', 30, x, y + 1 + k, z, 1.6); }, [fx, fy, fz]);
+  await wait(900);
+  await page.evaluate(([x, y, z]) => H.look(x, y + 12, z, 70, 0.9, 0.3), [fx, fy, fz]);
+  await page.evaluate(([x, y, z]) => H.heat(x, y + 2, z, 2, 4), [fx, fy, fz]);
+  let toast = '';
+  try {
+    await page.waitForFunction(() => window.__terrarium.journal.has('fireworks'), null, { timeout: 20000 });
+    await wait(250);
+    toast = await page.evaluate(() => [...document.querySelectorAll('.toast.disc')].map((t) => t.textContent).join(' | '));
+  } catch { /* reported below */ }
+  await page.screenshot({ path: 'tests/out/v3-extras-discovery.png' });
+  const badge = await page.evaluate(() => document.querySelector('#btn-journal').classList.contains('badge'));
+  await page.keyboard.press('j');
+  await wait(400);
+  const j1 = await page.evaluate(() => ({ unlocked: [...document.querySelectorAll('.journal .card:not(.locked)')].map((c) => c.dataset.id), badge: document.querySelector('#btn-journal').classList.contains('badge') }));
+  await page.screenshot({ path: 'tests/out/v3-extras-journal.png' });
+  await page.keyboard.press('j');
+  ok('the journal opens with J, lists 30 things to find, and fills one in with a toast when fireworks burst',
+    j0.open && j0.cards === 30 && j0.locked === 30 && j1.unlocked.includes('fireworks') && /Fireworks/.test(toast) && badge && !j1.badge,
+    `${j0.cards} cards (${j0.locked} hidden); found: ${j1.unlocked.join(', ')}; toast "${toast}"; badge ${badge} -> ${j1.badge}`);
+
+  // photo mode: Shift+K hides the game UI and holds the sun; the panel sets the time, a filter and a frame
+  await page.evaluate(() => window.__terrarium.frameIsland());
+  await wait(800);
+  await page.keyboard.press('Shift+K');
+  await wait(300);
+  const p0 = await page.evaluate(() => ({
+    active: window.__terrarium.photo.active, panel: !document.getElementById('photo').classList.contains('hidden'),
+    sun: window.__terrarium.sky.running, blocked: window.__terrarium.input.blocked, hud: document.getElementById('hud').classList.contains('photo-mode'),
+  }));
+  await page.evaluate(() => { const t = document.querySelector('#ph-time'); t.value = '0.29'; t.dispatchEvent(new Event('input')); });
+  await page.click('.chip[data-f="1"]');
+  await page.click('#ph-bars');
+  await wait(2000);
+  const time = await page.evaluate(() => window.__terrarium.sky.time);
+  await page.screenshot({ path: 'tests/out/v3-extras-photo-warm.png' });
+  await page.click('.chip[data-f="4"]');
+  await page.keyboard.press('Tab'); // tuck the panel away for a clean look
+  await wait(500);
+  const tucked = await page.evaluate(() => document.getElementById('photo').classList.contains('tucked'));
+  await page.screenshot({ path: 'tests/out/v3-extras-photo-mono.png' });
+  await page.keyboard.press('Tab');
+  const look = await page.evaluate(() => ({ ...window.__terrarium.post.look, grade: window.__terrarium.post.grade.enabled }));
+  await page.click('#ph-shot');
+  await wait(300);
+  const shot = await page.evaluate(() => ({ found: window.__terrarium.journal.has('photographer'), label: document.querySelector('#ph-shot').textContent }));
+  await page.keyboard.press('Escape');
+  await wait(400);
+  const p1 = await page.evaluate(() => ({
+    active: window.__terrarium.photo.active, sun: window.__terrarium.sky.running, grade: window.__terrarium.post.grade.enabled,
+    hud: document.getElementById('hud').classList.contains('photo-mode'), blocked: window.__terrarium.input.blocked,
+  }));
+  ok('photo mode hides the game UI, holds the sun, scrubs the time, grades the picture and takes a photo',
+    p0.active && p0.panel && p0.hud && !p0.sun && p0.blocked && Math.abs(time - 0.29) < 0.01 && tucked && look.filter === 4 && look.letterbox && look.grade &&
+    shot.found && /Saved/.test(shot.label) && !p1.active && p1.sun && !p1.grade && !p1.hud && !p1.blocked,
+    `time ${time.toFixed(3)}, look ${JSON.stringify(look)}, photo "${shot.label}" (journal ${shot.found}), after Esc: ${JSON.stringify(p1)}`);
+
+  // walk mode: W sets you down on the island in first person
+  await page.keyboard.press('b');
+  await page.keyboard.press('1');
+  await page.keyboard.press('w');
+  await wait(500);
+  const w0 = await page.evaluate(() => {
+    const T = window.__terrarium, W = T.walker;
+    return { active: W.active, fov: T.rig.camera.fov, x: W.pos.x, z: W.pos.z, cross: !document.getElementById('crosshair').classList.contains('hidden') };
+  });
+  // hold W to walk; A, S, D and Space move you too and leave the tools and the pause alone
+  await page.keyboard.down('w');
+  await wait(1600);
+  await page.keyboard.up('w');
+  for (const k of ['a', 's', 'd']) { await page.keyboard.down(k); await wait(150); await page.keyboard.up(k); }
+  await wait(400);
+  const y0 = await page.evaluate(() => window.__terrarium.walker.pos.y);
+  await page.keyboard.down('Space');
+  const peak = await page.evaluate(() => new Promise((res) => {
+    const W = window.__terrarium.walker, t0 = performance.now();
+    let m = W.pos.y;
+    const f = () => { m = Math.max(m, W.pos.y); if (performance.now() - t0 < 600) requestAnimationFrame(f); else res(m); };
+    f();
+  }));
+  await page.keyboard.up('Space');
+  await wait(700);
+  const w1 = await page.evaluate(() => {
+    const T = window.__terrarium, W = T.walker;
+    return { walked: W.walked, eye: T.rig.camera.position.y - W.pos.y, tool: T.state.tool, mat: T.state.mat, paused: !!document.querySelector('#paused-pill.show') };
+  });
+  await page.screenshot({ path: 'tests/out/v3-extras-walk.png' });
+  // the tools work at the crosshair: look down at your feet and hold the mouse to add sand. It piles
+  // up around you, but not in the space you stand in, so you don't climb a tower of your own sand
+  await page.mouse.move(720, 450); // (the mouse is caught: moving it turns your head, so do that first)
+  await wait(150);
+  await page.evaluate(() => { window.__terrarium.walker.pitch = -0.75; });
+  await wait(300);
+  const s0 = await page.evaluate(() => ({ sand: H.count(4), y: window.__terrarium.walker.pos.y, hit: window.__terrarium.input.hit?.dist ?? -1 }));
+  await page.mouse.down();
+  await wait(600);
+  await page.mouse.up();
+  await wait(900);
+  const s1 = await page.evaluate(() => ({ sand: H.count(4), y: window.__terrarium.walker.pos.y }));
+  const placed = s1.sand - s0.sand, rose = s1.y - s0.y;
+  await page.screenshot({ path: 'tests/out/v3-extras-walk-sand.png' });
+  // the mouse wheel picks the next tool
+  await page.mouse.wheel(0, 120);
+  await wait(200);
+  const wheel = await page.evaluate(() => ({ tool: window.__terrarium.state.tool, label: document.querySelector('#crosshair span').textContent }));
+  // trees are solid: walk straight at a grown oak, pine or round tree and you stop at its trunk
+  const tree = await page.evaluate(() => {
+    const T = window.__terrarium, W = T.walker, t = T.trees;
+    for (let o = 0; o + 11 <= t.length; o += 11) {
+      if (t[o + 1] !== 0 || t[o + 10] < 0.9 || t[o + 7] > 2) continue;
+      const [x, y, z] = [t[o + 4], t[o + 5], t[o + 6]];
+      if (Math.abs(H.top(Math.floor(x - 3), Math.floor(z)) - y) > 1.5) continue; // level ground on the way in
+      W.pos.set(x - 3, y + 0.3, z);
+      W.vel.set(0, 0, 0);
+      W.yaw = -Math.PI / 2; // facing +x, at the tree
+      W.pitch = 0;
+      return [x, y, z];
+    }
+    return null;
+  });
+  if (tree) { await page.keyboard.down('w'); await wait(1300); await page.keyboard.up('w'); }
+  const gap = tree ? await page.evaluate(([x, , z]) => { const p = window.__terrarium.walker.pos; return { d: Math.hypot(p.x - x, p.z - z), before: p.x < x }; }, tree) : null;
+  await page.screenshot({ path: 'tests/out/v3-extras-walk-tree.png' });
+  ok('walk mode: tree trunks are solid, you stop in front of one', !!gap && gap.before && gap.d > 0.4 && gap.d < 1.3,
+    gap ? `stopped ${gap.d.toFixed(2)} blocks from the trunk's middle, ${gap.before ? 'in front of it' : 'past it'}` : 'no tree on level ground found');
+  ok('walk mode: you walk the island in first person and jump, the game keys stay quiet, and the tools work at the crosshair',
+    w0.active && w0.fov === 70 && w0.cross && w1.walked > 4 && w1.eye > 1.3 && w1.eye < 1.9 && peak - y0 > 0.9 && w1.tool === 'add' && w1.mat === 4 && !w1.paused &&
+    s0.hit > 0 && placed >= 20 && rose < 2.5 && wheel.tool === 'erase' && wheel.label === 'Erase',
+    `walked ${w1.walked.toFixed(1)} blocks, eye ${w1.eye.toFixed(2)} m up, jumped ${(peak - y0).toFixed(2)} m, tool ${w1.tool}; ` +
+    `aimed ${s0.hit.toFixed(1)} m ahead: ${placed} sand cells added, you rose ${rose.toFixed(2)} m; wheel -> ${wheel.tool} ("${wheel.label}")`);
+  // Esc: back to the orbit camera, just behind where you stood
+  await page.keyboard.press('Escape');
+  await wait(400);
+  const w2 = await page.evaluate(() => {
+    const T = window.__terrarium, W = T.walker;
+    return { active: W.active, fov: T.rig.camera.fov, controls: T.rig.controls.enabled, dist: T.rig.camera.position.distanceTo(W.pos), cross: !document.getElementById('crosshair').classList.contains('hidden') };
+  });
+  // a swim: drop into the lake on foot, and dive under
+  await page.evaluate(() => window.__terrarium.setWalk(true));
+  await page.evaluate(() => { const T = window.__terrarium, W = T.walker, [lx, ly, lz] = T.info.lake; W.pos.set(lx + 0.5, ly - 1.4, lz + 0.5); W.vel.set(0, 0, 0); W.pitch = 0.1; });
+  let swam = true;
+  try { await page.waitForFunction(() => window.__terrarium.journal.has('swimmer'), null, { timeout: 6000 }); } catch { swam = false; }
+  await page.evaluate(() => { const T = window.__terrarium, W = T.walker, [, ly] = T.info.lake; W.pos.y = ly - 3.2; W.vel.y = 0; });
+  await wait(250);
+  const under = await page.evaluate(() => ({ underwater: window.__terrarium.walker.underwater, tint: window.__terrarium.post.underwater }));
+  await page.screenshot({ path: 'tests/out/v3-extras-underwater.png' });
+  await page.evaluate(() => window.__terrarium.setWalk(false));
+  ok('Esc leaves walk mode for the orbit camera behind you; a dip in the lake counts as a swim, and under water the view turns murky',
+    !w2.active && w2.fov === 38 && w2.controls && w2.dist < 60 && !w2.cross && swam && under.underwater && under.tint > 0.5,
+    `after Esc: ${JSON.stringify(w2)}; swimmer ${swam}, under water ${under.underwater} (tint ${under.tint.toFixed(2)})`);
+
+  // the music: notes in the season's key, birdsong by day; the Settings switch turns it off
+  const m0 = await page.evaluate(() => window.__terrarium.music);
+  await page.click('#btn-settings');
+  await page.click('#music');
+  await page.keyboard.press('Escape');
+  await wait(400);
+  const n1 = await page.evaluate(() => window.__terrarium.music.notes);
+  await wait(3000);
+  const m1 = await page.evaluate(() => ({ ...window.__terrarium.music, saved: localStorage.getItem('terrarium-music') }));
+  ok('the music plays and the birds sing by day; the Music switch in Settings turns the music off',
+    m0.running && m0.on && m0.notes >= 8 && m0.calls >= 1 && !m1.on && m1.notes === n1 && m1.saved === '0',
+    `${m0.notes} notes and ${m0.calls} bird or insect calls so far; switched off: ${m1.notes - n1} new notes in 3 s, saved "${m1.saved}"`);
+
+  // a rainbow: rain, then sun, with the sun fairly low in the morning sky
+  await page.evaluate(() => { const s = window.__terrarium.sky; s.running = false; s.time = 0.31; window.__terrarium.climate({ weather: 2 }); });
+  await wait(4000);
+  await page.evaluate(() => window.__terrarium.climate({ weather: 0 }));
+  await page.evaluate(() => {
+    // look away from the sun, a little above the horizon, toward the top of the bow
+    const T = window.__terrarium, s = T.sky.sunDir, h = Math.hypot(s.x, s.z);
+    const top = (42 * Math.PI) / 180 - Math.atan2(s.y, h);
+    const ax = -s.x / h, az = -s.z / h, el = top * 0.6;
+    const c = [64 - ax * 20, 66, 64 - az * 20];
+    T.look(c[0], c[1], c[2], c[0] + ax * Math.cos(el) * 30, c[1] + Math.sin(el) * 30, c[2] + az * Math.cos(el) * 30);
+  });
+  let bowed = true;
+  try { await page.waitForFunction(() => window.__terrarium.bow > 0.6, null, { timeout: 20000 }); } catch { bowed = false; }
+  await wait(600);
+  const rb = await page.evaluate(() => ({ bow: window.__terrarium.bow, found: window.__terrarium.journal.has('rainbow') }));
+  await page.screenshot({ path: 'tests/out/v3-extras-rainbow.png' });
+  await page.evaluate(() => { const s = window.__terrarium.sky; s.running = true; s.time = 0.34; });
+  ok('after the rain, a low morning sun paints a rainbow opposite it, and the journal notes it', bowed && rb.found,
+    `rainbow strength ${rb.bow.toFixed(2)}, in the journal ${rb.found}`);
+  const fps = await page.evaluate(() => window.__fps);
+  ok('no page errors with the extras', errors.length === 0, `fps ${fps.toFixed(0)}${errors.length ? ', errors: ' + errors.slice(0, 3).join(' | ') : ''}`);
   await ctx.close();
 }
 

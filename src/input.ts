@@ -87,6 +87,14 @@ export class ToolInput {
   painting = false;
   /** Shift is held (Sculpt lowers the ground) */
   shift = false;
+  /** walk mode: tools act at the crosshair, the right button does the Shift action, the wheel picks the tool */
+  walking = false;
+  /** walk mode: where your feet are (the Add tool leaves the space you stand in empty) */
+  body: { x: number; y: number; z: number } | null = null;
+  /** photo mode: no tools at all */
+  blocked = false;
+  private altButton = false;
+  private lastCycle = 0;
   private overCanvas = false;
   private lastApplied: Hit | null = null;
   private lastApplyTime = 0;
@@ -97,6 +105,8 @@ export class ToolInput {
   onStrokeStart: () => void = () => {};
   onApply: (a: ToolApply) => void = () => {};
   onBrushChange: (delta: number) => void = () => {};
+  /** walk mode: the wheel steps through the tools */
+  onToolCycle: (dir: number) => void = () => {};
 
   private dom: HTMLElement;
   private rig: CameraRig;
@@ -131,6 +141,9 @@ export class ToolInput {
       if (e.shiftKey || e.ctrlKey || e.altKey) {
         const dy = e.deltaY !== 0 ? e.deltaY : e.deltaX;
         this.onBrushChange(dy < 0 ? 1 : -1);
+      } else if (this.walking) {
+        const now = performance.now();
+        if (now - this.lastCycle > 150 && e.deltaY !== 0) { this.lastCycle = now; this.onToolCycle(e.deltaY > 0 ? 1 : -1); }
       } else {
         this.rig.zoom(e.deltaY * (e.deltaMode === 1 ? 30 : 1));
       }
@@ -159,9 +172,12 @@ export class ToolInput {
       this.paintPointer = e.pointerId;
       this.setMouse(e);
     }
-    if (e.button !== 0) return;
+    if (this.blocked) return;
+    const alt = this.walking && e.button === 2;
+    if (e.button !== 0 && !alt) return;
+    this.altButton = alt;
     this.overCanvas = true;
-    this.shift = e.shiftKey;
+    if (!this.walking) this.shift = e.shiftKey;
     if (this.state.tool === 'inspect') return;
     this.painting = true;
     this.lastApplied = null;
@@ -173,14 +189,16 @@ export class ToolInput {
   private up(e: PointerEvent) {
     this.activePointers.delete(e.pointerId);
     if (e.pointerId === this.paintPointer) this.paintPointer = -1;
-    if (e.button === 0 || e.pointerType === 'touch') {
+    if (e.button === 0 || e.pointerType === 'touch' || (this.walking && e.button === 2)) {
       this.painting = false;
       this.lastApplied = null;
     }
   }
 
   updateHit() {
-    if (!this.overCanvas && !this.painting) { this.hit = null; return; }
+    if (this.blocked) { this.hit = null; return; }
+    if (this.walking) this.mouse.set(0, 0);
+    else if (!this.overCanvas && !this.painting) { this.hit = null; return; }
     this.raycaster.setFromCamera(this.mouse, this.rig.camera);
     const ray = this.raycaster.ray;
     this.hit = raycastVoxels(this.mats, this.fills, ray.origin, ray.direction, THROUGH_WATER.has(this.state.tool));
@@ -188,7 +206,9 @@ export class ToolInput {
 
   private apply(h: Hit) {
     const s = this.state;
-    this.onApply({ tool: s.tool, mat: s.mat, x: h.x, y: h.y, z: h.z, nx: h.nx, ny: h.ny, nz: h.nz, r: brushRadius(s.brush), alt: this.shift });
+    const a: ToolApply = { tool: s.tool, mat: s.mat, x: h.x, y: h.y, z: h.z, nx: h.nx, ny: h.ny, nz: h.nz, r: brushRadius(s.brush), alt: this.walking ? this.altButton : this.shift };
+    if (this.walking && this.body) a.body = [this.body.x, this.body.y, this.body.z];
+    this.onApply(a);
   }
 
   private applyNow(now: number) {

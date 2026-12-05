@@ -49,7 +49,10 @@ export function applyTool(sim: Simulator, a: ToolApply): void {
         break;
       }
       const st = T_STATE[m];
-      forBall(cx, cy, cz, r, (i, f) => {
+      // walk mode: nothing goes where you stand (or just over your head), so you can't bury yourself
+      const b = a.body;
+      forBall(cx, cy, cz, r, (i, f, x, y, z) => {
+        if (b && x + 1 > b[0] - 0.4 && x < b[0] + 0.4 && z + 1 > b[2] - 0.4 && z < b[2] + 0.4 && y + 1 > b[1] + 0.05 && y < b[1] + 3.2) return;
         const cur = w.mat[i];
         if (st === State.LIQUID) {
           const add = 0.35 * f;

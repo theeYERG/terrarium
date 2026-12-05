@@ -189,16 +189,30 @@ export class Trees {
     }
   }
 
+  /** a burnt snag crumbled away: a new sapling comes up from its roots, if the ground still suits it */
+  private resprout(t: TreeState) {
+    const w = this.w;
+    const kind = t.kind === TREE_DEAD ? TREE_PINE : t.kind;
+    const x = Math.floor(t.x), z = Math.floor(t.z);
+    const y = this.site(x, z, kind, true);
+    if (y < 0) return;
+    this.plant(x + 0.5, y, z + 0.5, kind, sproutHeight(kind, w.rng.next()), w.rng.u32() % 1000000);
+    w.event({ t: 'puff', x: x + 0.5, y: y + 0.4, z: z + 0.5, c: 0x9be07a });
+    w.discover('phoenix-tree', x + 0.5, y + 1, z + 0.5);
+  }
+
   update(dt: number) {
     const w = this.w;
     this.tickN++;
     if (this.tickN % 45 === 0) this.spread();
+    let ablaze = 0, fx = 0, fy = 0, fz = 0;
     for (const t of this.list) {
+      if (t.onFire) { ablaze++; fx = t.x; fy = t.y; fz = t.z; }
       if (t.state === TREE_GONE) { t.deadT += dt; continue; }
       // a burnt snag stands a while, then crumbles away and leaves room for new trees
       if (t.state === TREE_BURNT) {
         t.deadT += dt;
-        if (t.deadT > 100 + (t.seed % 60)) { t.state = TREE_GONE; t.deadT = 0; continue; }
+        if (t.deadT > 100 + (t.seed % 60)) { t.state = TREE_GONE; t.deadT = 0; this.resprout(t); continue; }
       }
       let x = t.x, y = t.y, z = t.z;
       if (t.state === TREE_FALLEN) {
@@ -247,6 +261,8 @@ export class Trees {
         }
       }
     }
+    // five trees ablaze at once: a forest fire
+    if (ablaze >= 5) w.discover('forest-fire', fx, fy + 4, fz);
   }
 
   /** id, state, burn, onFire, x, y, z, kind, h, seed, growth: TREE_STRIDE floats per tree */

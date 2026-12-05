@@ -1,6 +1,9 @@
 // Soft procedural sound effects with WebAudio (no audio files). Nothing plays until the
 // first user click starts the AudioContext. Mute state is remembered.
 // The weather adds a rain bed, a gusting wind bed and thunder that arrives after the flash.
+// The music (and the birds, crickets and owls) live in music.ts.
+
+import { Music, type Mood } from './music.ts';
 
 export class Sound {
   private ctx: AudioContext | null = null;
@@ -13,6 +16,7 @@ export class Sound {
   private tornadoGain: GainNode | null = null;
   private rumbleGain: GainNode | null = null;
   private rainAmt = 0;
+  private music: Music | null = null;
   private lastPlay: Record<string, number> = {};
   muted = localStorage.getItem('terrarium-muted') === '1';
 
@@ -37,6 +41,7 @@ export class Sound {
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     this.noiseBuf = buf;
     this.startAmbience();
+    this.music = new Music(ctx, this.master);
   }
 
   setMuted(m: boolean) {
@@ -90,6 +95,8 @@ export class Sound {
   }
 
   place(liquid: boolean) {
+    // a soft note in the music's key (when the music is on)
+    if (this.music?.enabled && this.ok('pluck', 150)) this.music.pluck(liquid);
     if (!this.ok('place', 70)) return;
     if (liquid) this.tone(520 + Math.random() * 200, 0.12, 0.06, 'sine', 260);
     else {
@@ -367,5 +374,26 @@ export class Sound {
 
   setDay(day: number) {
     if (this.ambience && this.ctx) this.ambience.gain.setTargetAtTime(0.02 + 0.025 * day, this.ctx.currentTime, 1);
+  }
+
+  /** the music is switched on (remembered in this browser) */
+  get musicOn(): boolean {
+    return this.music ? this.music.enabled : localStorage.getItem('terrarium-music') !== '0';
+  }
+  setMusic(on: boolean) {
+    if (this.music) this.music.setEnabled(on);
+    else localStorage.setItem('terrarium-music', on ? '1' : '0');
+  }
+  /** every frame: the music, the birds and the crickets follow the time of day, the season and the weather */
+  updateMusic(dt: number, mood: Mood) {
+    if (this.music && !this.muted) this.music.update(dt, mood);
+  }
+  /** a discovery: a little rising chime */
+  chime() {
+    if (this.music && !this.muted) this.music.chime();
+  }
+  /** notes played and animal calls heard so far (for the tests) */
+  get musicStats() {
+    return { notes: this.music?.notes ?? 0, calls: this.music?.calls ?? 0, on: this.musicOn, running: this.ctx?.state === 'running' };
   }
 }

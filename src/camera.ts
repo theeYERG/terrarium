@@ -9,7 +9,8 @@ export class CameraRig {
   camera: THREE.PerspectiveCamera;
   controls: OrbitControls;
   private targetDist: number;
-  private shake = 0;
+  /** how hard the camera shakes (blasts, quakes); walk mode shakes its own camera with it */
+  shake = 0;
   private shakeOffset = new THREE.Vector3();
   cinematic = false;
   private cineT = 0;
@@ -44,6 +45,7 @@ export class CameraRig {
   setView(px: number, py: number, pz: number, tx: number, ty: number, tz: number) {
     this.controls.target.set(tx, ty, tz);
     this.camera.position.set(px, py, pz);
+    this.shakeOffset.set(0, 0, 0);
     this.targetDist = this.camera.position.distanceTo(this.controls.target);
     this.controls.update();
   }

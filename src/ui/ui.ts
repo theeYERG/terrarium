@@ -1,11 +1,14 @@
 // Vanilla DOM UI: glass toolbar, material palette, top bar, settings, help, tooltips,
 // inspect panel, toasts and keyboard shortcuts. The brand box also shows the season,
-// weather and temperature; Settings can pin the weather or the season.
+// weather and temperature; Settings can pin the weather or the season. The top bar also opens
+// the journal, photo mode and walk mode.
 
 import { BIOME_INFO, BIOMES } from '../sim/biomes.ts';
 import { M, MATERIALS, PALETTE, STATE_NAMES } from '../sim/materials.ts';
 import type { ToolName } from '../sim/protocol.ts';
+import { WALK_KEYS } from '../walk.ts';
 import { ICONS } from './icons.ts';
+import { Journal, type Discovery } from './journal.ts';
 
 export interface UIActions {
   setTool(t: ToolName): void;
@@ -36,6 +39,13 @@ export interface UIActions {
   setSeason(s: number): void;
   /** seconds for a whole year */
   setYearLength(s: number): void;
+  /** photo mode on / off (no argument: switch) */
+  photo(on?: boolean): void;
+  /** Tab in photo mode: tuck the panel out of the way */
+  tuckPhoto(): void;
+  /** walk mode on / off (no argument: switch) */
+  walk(on?: boolean): void;
+  setMusic(on: boolean): void;
 }
 
 export const WEATHER_LABELS = ['Clear', 'Cloudy', 'Rain', 'Storm', 'Snow', 'Sandstorm'];
@@ -98,6 +108,19 @@ export class UI {
   private biome = 0;
   timeSlider!: HTMLInputElement;
   private tipTarget: HTMLElement | null = null;
+  /** the journal of discoveries */
+  journal!: Journal;
+  private journalBtn!: HTMLButtonElement;
+  private photoBtn!: HTMLButtonElement;
+  private walkBtn!: HTMLButtonElement;
+  private cross!: HTMLElement;
+  private crossLabel!: HTMLElement;
+  private curTool: ToolName = 'add';
+  private curMat = 0;
+  /** walk mode is on (its keys move you, not the tools) */
+  walking = false;
+  /** photo mode is on (the game UI is hidden) */
+  photo = false;
 
   constructor(actions: UIActions) {
     this.a = actions;
@@ -146,14 +169,24 @@ export class UI {
     const save = this.btn('save', 'Save to this browser <kbd>Ctrl S</kbd>', () => this.a.save());
     const load = this.btn('load', 'Load saved world <kbd>Ctrl L</kbd>', () => this.a.load());
     const shot = this.btn('camera', 'Screenshot (PNG) <kbd>K</kbd>', () => this.a.screenshot());
+    this.photoBtn = this.btn('aperture', '<b>Photo mode</b><kbd>Shift K</kbd><span class="d">The game steps aside: pick the time of day, a filter and a frame, then take the picture.</span>', () => this.a.photo());
     this.cineBtn = this.btn('film', 'Cinematic camera <kbd>V</kbd>', () => this.a.cinematic());
+    this.walkBtn = this.btn('walk', '<b>Walk mode</b><kbd>W</kbd><span class="d">Explore the island on foot: WASD to walk, the mouse to look, Space to jump, Esc to stop.</span>', () => this.a.walk());
     this.fpsBtn = this.btn('fps', 'Performance stats <kbd>F</kbd>', () => this.a.toggleFps());
     this.muteBtn = this.btn('sound', 'Sound on / off <kbd>M</kbd>', () => this.a.toggleMute());
-    const set = this.btn('settings', 'World & visual settings', () => this.toggle(this.settings));
+    this.journalBtn = this.btn('journal', '<b>Journal</b><kbd>J</kbd><span class="d">Things to discover on your islands.</span>', () => this.toggleJournal());
+    const set = this.btn('settings', 'World, sound & visual settings', () => this.toggle(this.settings));
+    set.id = 'btn-settings';
     const help = this.btn('help', 'Controls <kbd>?</kbd>', () => this.toggle(this.help));
+    help.id = 'btn-help';
+    this.photoBtn.id = 'btn-photo';
+    this.walkBtn.id = 'btn-walk';
+    this.journalBtn.id = 'btn-journal';
     const sep = () => { const s = document.createElement('div'); s.className = 'sep'; return s; };
-    for (const b of [stepBtn, clear, load, this.cineBtn, this.fpsBtn]) b.classList.add('desk');
-    top.append(this.pauseBtn, stepBtn, this.speedBtn, sep(), this.undoBtn, regen, clear, save, load, sep(), shot, this.cineBtn, this.fpsBtn, this.muteBtn, set, help);
+    for (const b of [stepBtn, clear, load, this.cineBtn, this.fpsBtn, this.walkBtn]) b.classList.add('desk');
+    // walking needs a keyboard
+    if (matchMedia('(pointer: coarse)').matches) this.walkBtn.classList.add('hidden');
+    top.append(this.pauseBtn, stepBtn, this.speedBtn, sep(), this.undoBtn, regen, clear, save, load, sep(), shot, this.photoBtn, this.cineBtn, this.walkBtn, this.fpsBtn, this.muteBtn, sep(), this.journalBtn, set, help);
     hud.appendChild(top);
 
     // palette
@@ -243,6 +276,8 @@ export class UI {
       <label class="row">Weather <select id="wxsel"><option value="-1">Changes by itself</option>${WEATHER_LABELS.map((n, i) => `<option value="${i}">${n}</option>`).join('')}</select></label>
       <label class="row">Season <select id="seasel"><option value="-1">Year turns</option>${SEASON_LABELS.map((n, i) => `<option value="${i}">${n} (hold)</option>`).join('')}</select></label>
       <label class="row">Year length <input type="range" id="yl" min="120" max="1800" step="60" value="720"></label>
+      <h3 style="margin-top:16px">Sound</h3>
+      <label class="row">Music <input type="checkbox" id="music" checked></label>
       <h3 style="margin-top:16px">Visuals</h3>
       <label class="row">Tilt-shift miniature <input type="checkbox" id="tilt" checked></label>
       <label class="row">Bloom glow <input type="checkbox" id="bloom" checked></label>
@@ -282,6 +317,7 @@ export class UI {
     chk('tilt', (v) => this.a.setTiltShift(v));
     chk('bloom', (v) => this.a.setBloom(v));
     chk('shadows', (v) => this.a.setShadows(v));
+    chk('music', (v) => this.a.setMusic(v));
     this.timeSlider = this.settings.querySelector('#tod')!;
     this.timeSlider.addEventListener('input', () => this.a.setTime(parseFloat(this.timeSlider.value)));
     const dl = this.settings.querySelector<HTMLInputElement>('#dl')!;
@@ -330,7 +366,10 @@ export class UI {
         ${row('<kbd>Shift</kbd> <kbd>R</kbd>', 'Surprise island (random biome)')}
         ${row('<kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>L</kbd>', 'Save / load')}
         ${row('<kbd>K</kbd>', 'Screenshot')}
+        ${row('<kbd>Shift</kbd> <kbd>K</kbd>', 'Photo mode')}
         ${row('<kbd>V</kbd>', 'Cinematic camera')}
+        ${row('<kbd>W</kbd>', 'Walk mode (WASD, mouse, Space, Esc)')}
+        ${row('<kbd>J</kbd>', 'Journal of discoveries')}
         ${row('<kbd>T</kbd>', 'Tilt-shift')}
         ${row('<kbd>F</kbd>', 'Stats / FPS')}
         ${row('<kbd>M</kbd>', 'Mute')}
@@ -341,17 +380,37 @@ export class UI {
     this.help.appendChild(close);
     hud.appendChild(this.help);
 
+    // the journal
+    const jClose = this.btn('<span class="txt">✕</span>', 'Close', () => this.toggleJournal(false), 'ib close');
+    this.journal = new Journal(hud, jClose);
+    this.journal.attach(this.journalBtn);
+
+    // walk mode: a crosshair (outside the HUD, so Tab leaves it) and a reminder of the keys
+    this.cross = document.createElement('div');
+    this.cross.id = 'crosshair';
+    this.cross.className = 'hidden';
+    this.cross.innerHTML = '<i></i><span></span>';
+    this.crossLabel = this.cross.querySelector('span')!;
+    document.body.appendChild(this.cross);
+    const walkPill = document.createElement('div');
+    walkPill.id = 'walk-pill';
+    walkPill.className = 'glass';
+    walkPill.innerHTML = '<b>Walking</b><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Space</kbd> jump · <kbd>Shift</kbd> run · wheel picks a tool · <kbd>Esc</kbd> stop';
+    hud.appendChild(walkPill);
+
     // close popovers on outside click
     document.addEventListener('pointerdown', (e) => {
       const t = e.target as Node;
       if (!this.settings.contains(t) && !(t as HTMLElement).closest?.('#topbar')) this.settings.classList.add('hidden');
       if (!this.help.contains(t) && !(t as HTMLElement).closest?.('#topbar')) this.help.classList.add('hidden');
+      if (this.journal.isOpen && !this.journal.panel.contains(t) && !(t as HTMLElement).closest?.('#topbar')) this.toggleJournal(false);
     });
   }
 
   private toggle(el: HTMLElement, force?: boolean) {
     const show = force ?? el.classList.contains('hidden');
     for (const p of [this.settings, this.help]) if (p !== el) p.classList.add('hidden');
+    if (show) this.toggleJournal(false);
     el.classList.toggle('hidden', !show);
     if (el === this.settings && show) {
       this.seedInput.focus();
@@ -359,16 +418,37 @@ export class UI {
     }
   }
 
+  /** open or close the journal (no argument: switch) */
+  toggleJournal(force?: boolean) {
+    const show = force ?? !this.journal.isOpen;
+    if (show) for (const p of [this.settings, this.help]) p.classList.add('hidden');
+    if (show !== this.journal.isOpen) this.journal.toggle(show);
+    this.journalBtn.classList.toggle('on', show);
+  }
+
   private keys() {
     window.addEventListener('keydown', (e) => {
       const tag = (e.target as HTMLElement).tagName;
-      if (tag === 'INPUT' || tag === 'SELECT') return;
+      if (tag === 'INPUT' || tag === 'SELECT') {
+        // typing in a field or flipping a switch keeps the keys, except Esc, which still closes the panel
+        if (e.key !== 'Escape' || this.photo) return;
+        (e.target as HTMLElement).blur();
+      }
       const k = e.key.toLowerCase();
       const ctrl = e.ctrlKey || e.metaKey;
+      if (this.photo) {
+        // photo mode keeps the keyboard quiet: Esc leaves, Tab tucks the panel away, K takes the picture
+        if (k === 'escape' || (k === 'k' && e.shiftKey)) this.a.photo(false);
+        else if (k === 'tab') { e.preventDefault(); this.a.tuckPhoto(); }
+        else if (k === 'k' && !ctrl) this.a.screenshot();
+        return;
+      }
       if (ctrl && k === 'z') { e.preventDefault(); this.a.undo(); return; }
       if (ctrl && k === 's') { e.preventDefault(); this.a.save(); return; }
       if (ctrl && k === 'l') { e.preventDefault(); this.a.load(); return; }
       if (ctrl || e.altKey) return;
+      // while walking, WASD, the arrows, Space and Shift move you instead
+      if (this.walking && WALK_KEYS.has(e.code)) return;
       if (e.key >= '1' && e.key <= '9') { this.a.setMat(PALETTE[parseInt(e.key, 10) - 1]); return; }
       switch (k) {
         case 'b': case 'a': this.a.setTool('add'); break;
@@ -392,7 +472,9 @@ export class UI {
         case 'r': this.a.regen(null, e.shiftKey ? Math.floor(Math.random() * BIOMES.length) : undefined); break;
         case 'f': this.a.toggleFps(); break;
         case 'm': this.a.toggleMute(); break;
-        case 'k': this.a.screenshot(); break;
+        case 'k': if (e.shiftKey) this.a.photo(true); else this.a.screenshot(); break;
+        case 'j': this.toggleJournal(); break;
+        case 'w': this.a.walk(true); break;
         case 'v': this.a.cinematic(); break;
         case 't': {
           const el = this.settings.querySelector<HTMLInputElement>('#tilt')!;
@@ -410,7 +492,9 @@ export class UI {
         case 'escape':
           this.settings.classList.add('hidden');
           this.help.classList.add('hidden');
+          this.toggleJournal(false);
           this.hud.classList.remove('faded');
+          this.a.walk(false);
           break;
       }
     });
@@ -439,6 +523,8 @@ export class UI {
 
   // ─── state display ───
   showTool(t: ToolName) {
+    this.curTool = t;
+    this.showCross();
     for (const [id, b] of this.toolButtons) b.classList.toggle('active', id === t);
     const power = POWERS.some((p) => p.id === t);
     this.powerBtn.classList.toggle('active', power);
@@ -452,6 +538,8 @@ export class UI {
     this.hud.classList.toggle('powers-open', open);
   }
   showMat(m: number) {
+    this.curMat = m;
+    this.showCross();
     for (const [id, s] of this.swatches) s.classList.toggle('active', id === m);
     this.currentMat.textContent = MATERIALS[m].name;
   }
@@ -483,6 +571,44 @@ export class UI {
   showCinematic(on: boolean) {
     this.cineBtn.classList.toggle('on', on);
     this.hud.classList.toggle('faded', on);
+  }
+  /** under the walk mode crosshair: the tool (and for Add / Pour, the material) */
+  private showCross() {
+    const t = [...TOOLS, ...POWERS].find((x) => x.id === this.curTool);
+    const mat = this.curTool === 'add' || this.curTool === 'pour' ? ` · ${MATERIALS[this.curMat]?.name ?? ''}` : '';
+    this.crossLabel.textContent = (t?.name ?? '') + mat;
+  }
+  showWalk(on: boolean) {
+    this.walking = on;
+    this.walkBtn.classList.toggle('on', on);
+    this.hud.classList.toggle('walking', on);
+    this.cross.classList.toggle('hidden', !on);
+    if (on) { this.settings.classList.add('hidden'); this.help.classList.add('hidden'); this.toggleJournal(false); }
+  }
+  showPhoto(on: boolean) {
+    this.photo = on;
+    this.photoBtn.classList.toggle('on', on);
+    this.hud.classList.toggle('photo-mode', on);
+    document.body.classList.toggle('photo', on);
+    this.tip.classList.remove('show');
+    if (on) { this.settings.classList.add('hidden'); this.help.classList.add('hidden'); this.toggleJournal(false); }
+  }
+  /** keep the Settings checkboxes in step when photo mode or a key changes them */
+  syncTilt(on: boolean) {
+    this.settings.querySelector<HTMLInputElement>('#tilt')!.checked = on;
+  }
+  setMusic(on: boolean) {
+    this.settings.querySelector<HTMLInputElement>('#music')!.checked = on;
+  }
+  /** a discovery: a gold toast with its picture, name and what it is */
+  discovery(d: Discovery, first: boolean) {
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const t = document.createElement('div');
+    t.className = 'toast glass disc';
+    t.innerHTML = `<span class="i">${d.icon}</span><div><small>Discovered</small><b>${esc(d.name)}</b>` +
+      `<span>${esc(d.desc)}${first ? ' <kbd>J</kbd> opens your journal.' : ''}</span></div>`;
+    document.getElementById('toasts')!.appendChild(t);
+    setTimeout(() => t.remove(), 4500);
   }
   showFps(on: boolean) {
     this.stats.classList.toggle('hidden', !on);

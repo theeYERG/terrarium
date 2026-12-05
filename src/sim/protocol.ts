@@ -28,6 +28,8 @@ export interface ToolApply {
   alt?: boolean;
   /** which way the camera is from the spot (radians, atan2 of z then x): a meteor comes in from beyond it */
   view?: number;
+  /** walk mode: where your feet are (x, y, z). Add leaves the cells your body takes up empty */
+  body?: [number, number, number];
 }
 
 export interface IslandMsgInfo {

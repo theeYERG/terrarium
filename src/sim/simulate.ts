@@ -50,6 +50,8 @@ export class Simulator {
   private order = new Int32Array(CHUNKS);
   private heatMask = new Uint8Array(CHUNKS);
   private glowSeen = new Uint8Array(VOLUME);
+  /** when the last few gunpowder blasts went off (sim seconds): six in two seconds is a chain reaction */
+  private blasts: number[] = [];
 
   constructor(w: World) {
     this.w = w;
@@ -554,6 +556,7 @@ export class Simulator {
               } else if (nt < -0.5 && rng.next() < 0.08) {
                 w.set(i, M.ICE, nt, 0, F_SEASON, Math.max(40, Math.min(255, Math.round(w.mass[i] * 255))));
                 w.event({ t: 'puff', x: x + 0.5, y: y + 0.8, z: z + 0.5, c: 0xdff4ff });
+                w.discover('frozen-lake', x + 0.5, y + 1, z + 0.5, 40);
               }
             } else if (m === M.LAVA) {
               if (!(flags[i] & F_SOURCE) && nt < 750 && rng.next() < 0.15) {
@@ -561,6 +564,7 @@ export class Simulator {
                 // slowly in the open it becomes grey basalt (the shader blends the glow out)
                 const to = this.wetNear(i, x, y, z) ? M.OBSIDIAN : M.BASALT;
                 w.set(i, to, nt, 0, 0, Math.max(60, Math.min(255, Math.round(w.mass[i] * 255))));
+                if (to === M.OBSIDIAN) w.discover('obsidian', x + 0.5, y + 1, z + 0.5);
                 if (w.newSolids.length < 4000) w.newSolids.push(i);
               }
             } else if (m === M.ACID && nt > 300) {
@@ -606,6 +610,8 @@ export class Simulator {
       // solid to solid (sand -> glass, mud -> dirt): keep the shape, blend the colour
       w.set(i, to, t, 0, 0, w.fill[i]);
       if (m === M.MUD) this.gas.spawn(GAS_STEAM, x + 0.5, y + 1, z + 0.5);
+      if (to === M.GLASS) w.discover('glass', x + 0.5, y + 1, z + 0.5);
+      else if (to === M.BRICK) w.discover('brick', x + 0.5, y + 1, z + 0.5);
     }
   }
 
@@ -614,6 +620,10 @@ export class Simulator {
     if (m === M.GUNPOWDER) {
       w.set(i, M.AIR, 1200);
       w.explosions.push(x + 0.5, y + 0.5, z + 0.5, 2.4 + w.rng.next());
+      const b = this.blasts;
+      b.push(w.time);
+      while (b.length && b[0] < w.time - 2) b.shift();
+      if (b.length >= 6) w.discover('chain-reaction', x + 0.5, y + 0.5, z + 0.5);
       return;
     }
     w.flags[i] |= F_BURNING;
@@ -699,6 +709,7 @@ export class Simulator {
     const base = y - 1 + w.fill[below] / 255 - 0.15;
     this.trees.plant(x + 0.5, base, z + 0.5, kind, sproutHeight(kind, rng.next()), rng.u32() % 1000000);
     w.event({ t: 'puff', x: x + 0.5, y: y + 0.3, z: z + 0.5, c: 0x9be07a });
+    w.discover('sprout', x + 0.5, y + 0.5, z + 0.5);
   }
 
   /** Crystals grow slowly where it's dark and damp (caves near water). */
@@ -710,6 +721,7 @@ export class Simulator {
     if (n >= 0 && w.mat[n] === M.AIR) {
       w.set(n, M.CRYSTAL, undefined, 0, 0, 60);
       w.event({ t: 'puff', x: x + 0.5, y: y + 0.6, z: z + 0.5, c: 0xc9a6ff });
+      w.discover('crystal', x + 0.5, y + 0.6, z + 0.5);
     }
   }
 

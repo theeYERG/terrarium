@@ -62,6 +62,8 @@ export class World {
   /** Freshly formed solids (e.g. quenched lava) that must prove they're supported. */
   newSolids: number[] = [];
   events: SimEvent[] = [];
+  /** discoveries for the journal: how often each has happened in this world */
+  found = new Map<string, number>();
   /** Pending explosions: x, y, z, radius */
   explosions: number[] = [];
   seed = 0;
@@ -227,6 +229,7 @@ export class World {
     this.removedStruct.length = 0;
     this.newSolids.length = 0;
     this.explosions.length = 0;
+    this.found.clear();
   }
 
   markAllDirty(): void {
@@ -236,6 +239,14 @@ export class World {
 
   event(e: SimEvent): void {
     if (this.events.length < 96) this.events.push(e);
+  }
+
+  /** Something for the journal happened here. It's reported once per world, the need-th time it
+   *  happens (a frozen lake is forty freezes, say), and never dropped by the event cap. */
+  discover(d: string, x: number, y: number, z: number, need = 1): void {
+    const n = (this.found.get(d) ?? 0) + 1;
+    this.found.set(d, n);
+    if (n === need) this.events.push({ t: 'disc', x, y, z, d });
   }
 
   /** Is this cell something solid that blocks movement? */

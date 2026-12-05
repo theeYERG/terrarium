@@ -490,7 +490,7 @@ export class Climate {
           for (let k = 0; k < 6; k++) this.gas.spawn(GAS_STEAM, x + (r.next() - 0.5) * 2, y + 0.3, z + (r.next() - 0.5) * 2, 0, 2.5, 0);
         }
       }
-      if (glass) w.event({ t: 'disc', x, y, z, d: 'fulgurite' });
+      if (glass) w.discover('fulgurite', x, y, z);
     }
     for (let k = 0; k < 8; k++) this.gas.spawn(GAS_SPARK, x, y + 0.5, z, (r.next() - 0.5) * 9, 3 + r.next() * 5, (r.next() - 0.5) * 9);
     w.event({ t: 'thunder', x, y, z });

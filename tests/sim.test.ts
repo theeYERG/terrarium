@@ -22,6 +22,8 @@ function check(name: string, ok: boolean, detail = '') {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`);
   if (!ok) failed++;
 }
+/** the journal's discoveries seen in the scenes below, checked together in section 25 */
+const foundIn: Record<string, boolean> = {};
 
 function fresh() {
   const w = new World();
@@ -118,6 +120,7 @@ function count(w: World, m: number) {
   let steam = 0;
   for (let t = 0; t < 120; t++) { if (t % 5 === 0) syncColliders(w, sim); sim.step(); steam = Math.max(steam, sim.gas.n); }
   check('lava quenched by water makes obsidian and steam', count(w, M.OBSIDIAN) > 0 && steam > 0, `obsidian ${count(w, M.OBSIDIAN)}, steam particles (max) ${steam}`);
+  foundIn.obsidian = w.found.has('obsidian');
 }
 
 // 5. Powders fall as rigid grains and settle back into a pile
@@ -167,6 +170,7 @@ function count(w: World, m: number) {
   for (let t = 0; t < 60 && glass === 0; t++) { applyTool(sim, { tool: 'heat', mat: 0, x: 70, y: 11, z: 70, nx: 0, ny: 1, nz: 0, r: 0.5 }); sim.step(); glass = count(w, M.GLASS); }
   run(w, sim, 400);
   check('very hot sand fuses into glass', glass > 0, `glass cells ${glass}`);
+  foundIn.glass = w.found.has('glass');
   check('ice melts at room temperature', w.mat[idx(40, 11, 40)] !== M.ICE, `cell is now ${w.mat[idx(40, 11, 40)]}`);
 }
 
@@ -194,6 +198,8 @@ function count(w: World, m: number) {
   for (let k = 0; k < 6; k++) { applyTool(sim, { tool: 'heat', mat: 0, x: 30, y: 11, z: 64, nx: 0, ny: 1, nz: 0, r: 1 }); sim.step(); }
   run(w, sim, 300);
   check('a gunpowder trail chain-explodes', count(w, M.GUNPOWDER) < g0 * 0.2, `gunpowder ${g0} -> ${count(w, M.GUNPOWDER)}`);
+  foundIn.chain = w.found.has('chain-reaction');
+  foundIn.chainOnce = w.events.filter((e) => e.t === 'disc' && e.d === 'chain-reaction').length === 1;
 }
 
 // 10. Soft brushes: dig carves gradually, add grows gradually
@@ -241,6 +247,7 @@ function runEvents(w: World, sim: Simulator, n: number, seen: Record<string, num
   }
   check('lit fireworks launch rockets that burst', rockets > 0 && (seen.firework ?? 0) >= 3 && count(w, M.FIREWORK) < f0,
     `max rockets in flight ${rockets}, bursts ${seen.firework ?? 0}, firework cells ${f0} -> ${count(w, M.FIREWORK)}`);
+  foundIn.fireworks = w.found.has('fireworks') && seen.disc === 1;
 }
 
 // 13. Thermite burns white-hot and melts through metal
@@ -326,6 +333,7 @@ function runEvents(w: World, sim: Simulator, n: number, seen: Record<string, num
   // held in the heat (like a kiln, or the heat tool)
   for (let t = 0; t < 90 && !brick; t++) { const c = idx(64, 11, 64); b.w.temp[c] = Math.max(b.w.temp[c], 900); b.w.markHot(c); b.sim.step(); brick = b.w.mat[c] === M.BRICK; }
   check('clay fires into brick in the heat', brick, `cell is ${b.w.mat[idx(64, 11, 64)]}`);
+  foundIn.brick = b.w.found.has('brick');
 }
 
 // 18. Ash makes bare soil grow grass back
@@ -354,6 +362,7 @@ function runEvents(w: World, sim: Simulator, n: number, seen: Record<string, num
   for (let z = 55; z < 66; z++) for (let x = 55; x < 66; x++) for (let y = 11; y < 16; y++) if (w.mat[idx(x, y, z)] === M.CRYSTAL) caveN++;
   for (let z = 85; z < 96; z++) for (let x = 85; x < 96; x++) for (let y = 11; y < 16; y++) if (w.mat[idx(x, y, z)] === M.CRYSTAL) sunN++;
   check('crystals grow in dark damp caves but not in the open', caveN > 1 && sunN === 1 && w.fill[sun] === 120, `cave crystals ${caveN}, sunlit crystals ${sunN}`);
+  foundIn.crystal = w.found.has('crystal');
 }
 
 // 11. The island: generation, lake stability, waterfall, trees, performance, snapshots
@@ -484,6 +493,7 @@ function runEvents(w: World, sim: Simulator, n: number, seen: Record<string, num
   const ice1 = seasonIce();
   check('winter: the lake freezes over and snow covers the island', ice1 > 150 && cl.snowAmt > 0.6 && cl.snowFloor < 34 && count(w, M.SNOW) >= snow0 * 0.98,
     `${ice1} cells of new ice, snow cover ${(cl.snowAmt * 100).toFixed(0)}% down to y ${cl.snowFloor.toFixed(1)}`);
+  foundIn.frozenLake = (w.found.get('frozen-lake') ?? 0) >= 40;
   // spring into summer: the ice thaws back into lake water, the snow retreats uphill, the peak keeps its own snow
   const floor1 = cl.snowFloor;
   cl.set({ season: 1, weather: WX_CLEAR });
@@ -583,6 +593,7 @@ function runEvents(w: World, sim: Simulator, n: number, seen: Record<string, num
   const grown = sim.trees.list.filter((t) => t.growth >= 1).length;
   check('seeds on a meadow sprout into saplings that grow into trees', sprouted === spots.length && small < 0.2 && count(w, M.SEED) === 0 && grown >= spots.length,
     `${sprouted}/${spots.length} sprouted between ${(first / 30).toFixed(0)} and ${(k / 30).toFixed(0)} s, the last one at ${(small * 100).toFixed(0)}% size; ${grown} full grown 80 s later`);
+  foundIn.sprout = w.found.has('sprout');
 }
 {
   // seeds need soil and water: on dry dirt they wait for rain, on bare stone nothing ever grows
@@ -628,6 +639,9 @@ function runEvents(w: World, sim: Simulator, n: number, seen: Record<string, num
   run(w, sim, 30 * 25);
   const snag = sim.trees.list.find((s) => s.id === 1);
   check('burnt snags crumble away after a while', standing && (!snag || snag.state === TREE_GONE), `still standing after 90 s: ${standing}; after 115 s: ${snag ? 'state ' + snag.state : 'gone from the list'}`);
+  // ...and a new sapling comes up from its roots
+  const sapling = sim.trees.list.find((s) => s.id !== 1);
+  foundIn.phoenix = !!sapling && Math.hypot(sapling.x - 64.5, sapling.z - 64.5) < 0.6 && sapling.kind === 0 && sapling.growth < 0.5 && w.found.has('phoenix-tree');
 }
 
 // 23. Animals: they wander on dry land, flock, fall, run from fire, get singed and flung; fish leap
@@ -935,6 +949,59 @@ function watch(w: World, sim: Simulator, n: number, seen: Record<string, number>
   check('then it calms down, with a glowing lava pocket left smoking in its crater',
     sim.powers.list.length === 0 && source === 1 && glowing && sim.vents.length === vents0 + 1,
     `${source} lava pocket${glowing ? ' open to the sky' : ' (buried)'}, ${sim.vents.length - vents0} new smoke vent`);
+}
+
+// 25. The journal: each discovery is reported once per world, when it really happens
+{
+  const w = new World();
+  w.clear();
+  for (let k = 0; k < 120; k++) w.event({ t: 'puff', x: 0, y: 0, z: 0 }); // the event list is full
+  w.discover('glass', 1, 2, 3);
+  w.discover('glass', 1, 2, 3);
+  for (let k = 0; k < 3; k++) w.discover('frozen-lake', 0, 0, 0, 4);
+  const early = w.events.filter((e) => e.t === 'disc').length;
+  w.discover('frozen-lake', 0, 0, 0, 4);
+  w.discover('frozen-lake', 0, 0, 0, 4);
+  const discs = w.events.filter((e) => e.t === 'disc').map((e) => e.d).join(', ');
+  w.clear();
+  w.events.length = 0;
+  w.discover('glass', 0, 0, 0);
+  check('a discovery is reported once per world, the n-th time it happens, even when the event list is full',
+    early === 1 && discs === 'glass, frozen-lake' && w.events.length === 1, `before the 4th freeze ${early} report, then: ${discs}; after clearing the world glass counts again: ${w.events.length === 1}`);
+}
+{
+  // five trees ablaze at once make a forest fire (four don't)
+  const { w, sim } = fresh();
+  slab(w, 10, M.GRASS);
+  sim.trees.set([0, 1, 2, 3, 4, 5].map((k) => ({ id: k + 1, x: 34.5 + k * 12, y: 10.85, z: 64.5, h: 7, kind: 0, seed: k })));
+  const light = (k: number) => { const t = sim.trees.list[k]; t.onFire = true; t.state = TREE_BURNING; };
+  for (let k = 0; k < 4; k++) light(k);
+  run(w, sim, 20);
+  const four = w.found.has('forest-fire');
+  light(4);
+  run(w, sim, 20);
+  foundIn.forestFire = !four && w.found.has('forest-fire');
+}
+const yes = (ks: string[]) => ks.map((k) => `${k} ${foundIn[k] ? 'yes' : 'NO'}`).join(', ');
+check('journal: quenched lava makes obsidian, hot sand glass, fired clay brick', foundIn.obsidian && foundIn.glass && foundIn.brick, yes(['obsidian', 'glass', 'brick']));
+check('journal: a gunpowder trail is one chain reaction, bursting rockets are fireworks, a cave grows a crystal garden',
+  foundIn.chain && foundIn.chainOnce && foundIn.fireworks && foundIn.crystal, yes(['chain', 'chainOnce', 'fireworks', 'crystal']));
+check('journal: a winter lake freezes over, a seed sprouts, and a crumbled snag sends up a phoenix tree',
+  foundIn.frozenLake && foundIn.sprout && foundIn.phoenix, yes(['frozenLake', 'sprout', 'phoenix']));
+check('journal: five trees burning at once are a forest fire', foundIn.forestFire, yes(['forestFire']));
+{
+  // walk mode: Add piles sand around you but never into the cells you stand in
+  const addAt = (body?: [number, number, number]) => {
+    const { w, sim } = fresh();
+    slab(w, 10, M.GRASS);
+    for (let k = 0; k < 6; k++) applyTool(sim, { tool: 'add', mat: M.SAND, x: 65, y: 10, z: 64, nx: 0, ny: 1, nz: 0, r: 2.5, body });
+    let inside = 0;
+    for (let y = 11; y < 15; y++) if (w.mat[idx(64, y, 64)] !== M.AIR) inside++;
+    return { inside, sand: count(w, M.SAND) };
+  };
+  const free = addAt(), walking = addAt([64.5, 11, 64.5]);
+  check('walk mode: Add piles sand around you but leaves the cells you stand in empty', free.inside > 0 && walking.inside === 0 && walking.sand > 30,
+    `without a body ${free.inside} cells of the column filled; walking: ${walking.inside} filled, ${walking.sand} sand cells around you`);
 }
 
 console.log(failed ? `\n${failed} test(s) failed` : '\nAll simulation tests passed');

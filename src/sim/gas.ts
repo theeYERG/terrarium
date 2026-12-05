@@ -217,6 +217,7 @@ export class Gas {
     const x = this.x[k], y = this.y[k], z = this.z[k];
     const c = FIREWORK_COLORS[r.int(FIREWORK_COLORS.length)];
     w.event({ t: 'firework', x, y, z, c, r: 0.8 + r.next() * 0.7 });
+    w.discover('fireworks', x, y, z);
     for (let s = 0; s < 3; s++) this.spawn(GAS_SPARK, x, y, z, (r.next() - 0.5) * 8, r.next() * 2, (r.next() - 0.5) * 8);
   }
 

@@ -14,6 +14,10 @@ export class BrushPreview {
   private targetScale = 1;
   private visible = false;
   private alpha = 0;
+  /** walk mode: 0 when your eye is inside the brush sphere, 1 a few blocks away from it */
+  private sphereNear = 1;
+  /** walk mode: the face highlight fades when it's right in front of your eyes */
+  private faceNear = 1;
 
   constructor(scene: THREE.Scene) {
     this.mat = new THREE.ShaderMaterial({
@@ -55,7 +59,8 @@ export class BrushPreview {
     scene.add(this.group);
   }
 
-  show(hit: { x: number; y: number; z: number; nx: number; ny: number; nz: number } | null, radius: number, color: THREE.Color, onSurface: boolean) {
+  /** eye: in walk mode, where the camera is (the preview fades when it's too close to see past) */
+  show(hit: { x: number; y: number; z: number; nx: number; ny: number; nz: number } | null, radius: number, color: THREE.Color, onSurface: boolean, eye?: THREE.Vector3) {
     this.visible = !!hit;
     if (!hit) return;
     // centre: on the face for "add" tools, in the hit voxel for removing tools
@@ -70,14 +75,17 @@ export class BrushPreview {
     const f = this.face;
     f.position.set(hit.x + 0.5 + hit.nx * 0.51, hit.y + 0.5 + hit.ny * 0.51, hit.z + 0.5 + hit.nz * 0.51);
     f.lookAt(f.position.x + hit.nx, f.position.y + hit.ny, f.position.z + hit.nz);
+    this.sphereNear = eye ? THREE.MathUtils.clamp((eye.distanceTo(c) - this.targetScale) / 3, 0, 1) : 1;
+    this.faceNear = eye ? THREE.MathUtils.clamp((eye.distanceTo(f.position) - 1.2) / 5, 0.15, 1) : 1;
   }
 
   update(dt: number, time: number) {
     this.alpha += ((this.visible ? 1 : 0) - this.alpha) * Math.min(1, dt * 14);
     this.group.visible = this.alpha > 0.02;
-    this.mat.uniforms.uAlpha.value = this.alpha;
+    this.mat.uniforms.uAlpha.value = this.alpha * this.sphereNear;
     this.mat.uniforms.uTime.value = time;
-    this.faceMat.opacity = 0.3 * this.alpha;
+    this.faceMat.opacity = 0.3 * this.alpha * this.faceNear;
+    (this.faceEdge.material as THREE.LineBasicMaterial).opacity = 0.9 * Math.max(0.45, this.faceNear);
     const s = this.sphere;
     if (s.position.lengthSq() === 0) s.position.copy(this.targetPos);
     s.position.lerp(this.targetPos, Math.min(1, dt * 25));

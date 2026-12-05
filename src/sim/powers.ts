@@ -413,7 +413,7 @@ export class Powers {
       break;
     }
     sim.animals.frighten(x, z, 45);
-    w.event({ t: 'disc', x, y, z, d: 'meteorite' });
+    w.discover('meteorite', x, y, z);
   }
 
   // ───────────────────────────── Tornado ─────────────────────────────
@@ -425,7 +425,7 @@ export class Powers {
     const p = this.add(P_TORNADO, a.x + 0.5, g >= 0 ? g : a.y + 1, a.z + 0.5, 20 + a.r * 1.2, 2.6 + a.r * 0.35);
     const ang = rng.next() * Math.PI * 2;
     p.vx = Math.cos(ang) * 2.6; p.vz = Math.sin(ang) * 2.6;
-    w.event({ t: 'disc', x: p.x, y: p.y, z: p.z, d: 'tornado' });
+    w.discover('tornado', p.x, p.y, p.z);
   }
 
   private stepTornado(p: Power, dt: number): void {
@@ -477,7 +477,7 @@ export class Powers {
       sim.trees.topple(t, (-tz / d) * 9 + (tx / d) * 2, 6, (tx / d) * 9 + (tz / d) * 2);
     }
     // and the animals are picked up and carried round
-    if (sim.animals.swirl(p.x, p.y, p.z, R * 1.7, s, dt, p.vx, p.vz)) w.event({ t: 'disc', x: p.x, y: p.y + 4, z: p.z, d: 'sheepnado' });
+    if (sim.animals.swirl(p.x, p.y, p.z, R * 1.7, s, dt, p.vx, p.vz)) w.discover('sheepnado', p.x, p.y + 4, p.z);
   }
 
   // ───────────────────────────── Quake ─────────────────────────────
@@ -489,7 +489,7 @@ export class Powers {
     const p = this.add(P_QUAKE, a.x + 0.5, a.y + 1, a.z + 0.5, 5.5, r);
     p.a = w.rng.next() * Math.PI;
     w.event({ t: 'quake', x: p.x, y: p.y, z: p.z, r });
-    w.event({ t: 'disc', x: p.x, y: p.y, z: p.z, d: 'earthquake' });
+    w.discover('earthquake', p.x, p.y, p.z);
   }
 
   private stepQuake(p: Power): void {
@@ -687,7 +687,7 @@ export class Powers {
     if (!p.b) {
       p.b = 1;
       this.ashSkirt(p);
-      w.event({ t: 'disc', x: cx, y: p.top + 1, z: cz, d: 'volcano' });
+      w.discover('volcano', cx, p.top + 1, cz);
       w.event({ t: 'boom', x: cx, y: p.top + 1.5, z: cz, r: 3 });
     }
     if (e < 0.02) return;

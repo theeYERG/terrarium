@@ -19,7 +19,10 @@ import { readClimate, WeatherFX } from './render/weather.ts';
 import { M, MATERIALS, State, T_STATE } from './sim/materials.ts';
 import { BIOME_INFO, BIOMES, biomeIndex } from './sim/biomes.ts';
 import type { FrameStats, IslandMsgInfo, ToMain, ToolApply, ToolName, ToWorker } from './sim/protocol.ts';
-import { LOGO, SEASON_LABELS, UI, WEATHER_LABELS } from './ui/ui.ts';
+import type { Discovery } from './ui/journal.ts';
+import { PhotoMode } from './ui/photo.ts';
+import { LOGO, POWERS, SEASON_LABELS, TOOLS, UI, WEATHER_LABELS } from './ui/ui.ts';
+import { Walker } from './walk.ts';
 import './ui/styles.css';
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4];
@@ -151,8 +154,12 @@ const ui = new UI({
     send({ t: 'load', data }, [data.buffer]);
     ui.toast('World loaded');
   },
-  screenshot() { wantShot = true; },
+  screenshot() {
+    wantShot = true;
+    if (photo.active) journal.find('photographer');
+  },
   cinematic() {
+    if (walker.active) setWalk(false);
     rig.setCinematic(!rig.cinematic);
     ui.showCinematic(rig.cinematic);
     if (rig.cinematic) ui.toast('Cinematic camera · press V or Esc to exit');
@@ -165,6 +172,13 @@ const ui = new UI({
     ui.toast(sound.muted ? 'Sound off' : 'Sound on');
   },
   setTiltShift(on) { post.tiltShift = on; },
+  photo(on) { photo.toggle(on); },
+  tuckPhoto() { photo.tuck(); },
+  walk(on) { setWalk(on ?? !walker.active); },
+  setMusic(on) {
+    sound.setMusic(on);
+    ui.toast(on ? 'Music on' : 'Music off');
+  },
   setDayCycle(on) { sky.running = on; },
   setTime(t) { sky.time = t; },
   setDayLength(s) { sky.dayLength = s; },
@@ -184,12 +198,55 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && rig.cinematic) { rig.setCinematic(false); ui.showCinematic(false); }
 });
 
+// ───────────────────────────── the journal ─────────────────────────────
+const journal = ui.journal;
+/** discoveries made behind the title screen wait for it to go */
+const pendingFinds: [Discovery, boolean][] = [];
+journal.onFind = (d, first) => {
+  if (!started) { pendingFinds.push([d, first]); return; }
+  ui.discovery(d, first);
+  sound.chime();
+};
+
+// ───────────────────────────── photo mode ─────────────────────────────
+let photoSunRan = true;
+const photo = new PhotoMode(document.body, {
+  enter() {
+    if (walker.active) setWalk(false);
+    if (rig.cinematic) { rig.setCinematic(false); ui.showCinematic(false); }
+    // the sun holds still while you frame the shot; drag with either button to swing the camera
+    photoSunRan = sky.running;
+    sky.running = false;
+    input.blocked = true;
+    rig.controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
+    rig.controls.touches.ONE = THREE.TOUCH.ROTATE;
+    ui.showPhoto(true);
+  },
+  exit() {
+    sky.running = photoSunRan;
+    input.blocked = false;
+    rig.controls.mouseButtons.LEFT = null as unknown as THREE.MOUSE;
+    rig.controls.touches.ONE = null as unknown as THREE.TOUCH;
+    ui.showPhoto(false);
+  },
+  capture() {
+    wantShot = true;
+    journal.find('photographer');
+  },
+  getTime: () => sky.time,
+  setTime(t) { sky.time = t; },
+  setLook(o) { Object.assign(post.look, o); },
+  getTilt: () => post.tiltShift,
+  setTilt(on) { post.tiltShift = on; ui.syncTilt(on); },
+});
+
 ui.showTool(state.tool);
 ui.showMat(state.mat);
 ui.showBrush(state.brush);
 ui.showPaused(false);
 ui.showSpeed(1);
 ui.showMuted(sound.muted);
+ui.setMusic(sound.musicOn);
 ui.setSeed(seed);
 document.getElementById('title-logo')!.innerHTML = LOGO;
 if (matchMedia('(pointer: coarse)').matches) document.getElementById('hint')!.textContent = 'One finger to use a tool · two fingers to orbit and zoom';
@@ -210,7 +267,55 @@ input.onApply = (a: ToolApply) => {
   feedback(a);
 };
 input.onBrushChange = (d) => { state.brush = Math.max(1, Math.min(9, state.brush + d)); ui.showBrush(state.brush); };
-canvas.addEventListener('pointerdown', () => sound.start());
+canvas.addEventListener('pointerdown', () => {
+  sound.start();
+  // walking without the mouse caught (it was refused, say): a click catches it
+  if (walker.active && !walker.locked) walker.lock();
+});
+/** walk mode: the wheel steps through the tools and powers (not Inspect) */
+const CYCLE: ToolName[] = [...TOOLS, ...POWERS].map((t) => t.id).filter((t) => t !== 'inspect');
+input.onToolCycle = (dir) => {
+  const i = Math.max(0, CYCLE.indexOf(state.tool));
+  state.tool = CYCLE[(i + dir + CYCLE.length) % CYCLE.length];
+  ui.showTool(state.tool);
+  sound.click();
+};
+
+// ───────────────────────────── walk mode ─────────────────────────────
+const walker = new Walker(canvas, rig.camera, { mats: chunks.mats, fills: chunks.fills });
+input.body = walker.pos;
+walker.onLeave = () => setWalk(false);
+walker.onEvent = (what) => {
+  if (what === 'swim') { journal.find('swimmer'); sound.splash(); }
+  else if (what === 'summit') journal.find('summit');
+  else if (what === 'fell') ui.toast('You fell off the island! Back on solid ground');
+  else if (what === 'hot') { ui.toast('Ouch! Lava'); sound.sizzle(); }
+  else if (what === 'acid') { ui.toast('Ouch! Acid'); sound.sizzle(); }
+  else if (what === 'cold') { ui.toast('Brrr! Liquid nitrogen'); sound.cool(); }
+};
+/** set off on foot where the camera looks, or come back to the orbit camera just behind where you stood */
+function setWalk(on: boolean) {
+  if (on === walker.active) return;
+  if (on) {
+    if (!started || !worldReady) return;
+    if (photo.active) photo.toggle(false);
+    if (rig.cinematic) { rig.setCinematic(false); ui.showCinematic(false); }
+    const c = rig.camera.position, t = rig.controls.target;
+    walker.enter(t.x, t.z, Math.atan2(-(t.x - c.x), -(t.z - c.z)));
+    rig.controls.enabled = false;
+    input.walking = true;
+    ui.showWalk(true);
+  } else {
+    const p = walker.pos.clone(), f = walker.forward;
+    walker.leave();
+    rig.controls.enabled = true;
+    input.walking = false;
+    ui.showWalk(false);
+    const len = Math.hypot(f.x, f.z) || 1;
+    rig.setView(p.x - (f.x / len) * 34, p.y + 24, p.z - (f.z / len) * 34, p.x, p.y + 1, p.z);
+  }
+  resize();
+}
 canvas.addEventListener('pointermove', (e) => { screenX = e.clientX; screenY = e.clientY; });
 
 function feedback(a: ToolApply) {
@@ -267,6 +372,7 @@ worker.onmessage = (ev: MessageEvent<ToMain>) => {
         history.replaceState(null, '', `?seed=${seed}&biome=${BIOMES[biome]}`);
       }
       if (!framedOnce) { frameIsland(); framedOnce = true; }
+      journal.seeBiome(biome);
       ui.setSeed(seed);
       decor.set(msg.decor);
       creatures.reset(biome, decor.spots(2));
@@ -293,6 +399,7 @@ worker.onmessage = (ev: MessageEvent<ToMain>) => {
       gas.set(msg.gas);
       trees.set(msg.trees);
       lastTrees = msg.trees;
+      walker.trees = msg.trees;
       animals.set(msg.animals);
       powerView.set(msg.powers);
       if (msg.decor.length) decor.add(msg.decor);
@@ -326,7 +433,7 @@ worker.onmessage = (ev: MessageEvent<ToMain>) => {
 let boomBudget = 0;
 /** how many of each event arrived (read by the browser tests) */
 const eventCounts: Record<string, number> = {};
-function handleEvent(e: { t: string; x: number; y: number; z: number; r?: number; c?: number }) {
+function handleEvent(e: { t: string; x: number; y: number; z: number; r?: number; c?: number; d?: string }) {
   eventCounts[e.t] = (eventCounts[e.t] ?? 0) + 1;
   const d = rig.camera.position.distanceTo(new THREE.Vector3(e.x, e.y, e.z));
   if (e.t === 'boom') {
@@ -358,7 +465,10 @@ function handleEvent(e: { t: string; x: number; y: number; z: number; r?: number
     creatures.scare(e.x, e.y, e.z, 2);
   } else if (e.t === 'call') {
     sound.animal(e.c ?? 0, d);
+  } else if (e.t === 'disc') {
+    if (e.d) journal.find(e.d);
   } else if (e.t === 'thunder') {
+    if (climate.weather === 3) journal.find('thunderstorm');
     weather.lightning(e.x, e.y, e.z, rig.camera.position);
     sound.thunder(d);
     creatures.scare(e.x, e.y, e.z, 1.5);
@@ -388,6 +498,10 @@ enterBtn.addEventListener('click', () => {
   document.getElementById('hud')!.classList.remove('hidden');
   const touch = matchMedia('(pointer: coarse)').matches;
   setTimeout(() => ui.toast(touch ? 'One finger: use tool · two fingers: orbit & zoom' : 'Right-drag to orbit · left-click to build · press ? for controls'), 700);
+  // anything discovered while the title was up
+  setTimeout(() => {
+    pendingFinds.splice(0).forEach(([d, first], k) => setTimeout(() => { ui.discovery(d, first); sound.chime(); }, k * 1200));
+  }, 3400);
 });
 
 // ───────────────────────────── boot ─────────────────────────────
@@ -442,14 +556,17 @@ function frame() {
   boomBudget = Math.max(0, boomBudget - dt * 8);
 
   chunks.flush(5);
-  rig.update(dt);
+  if (walker.active) {
+    walker.update(dt, rig.shake);
+    rig.shake *= Math.exp(-dt * 6);
+  } else rig.update(dt);
   input.update(dt);
 
   // brush preview
   const h = input.hit;
   if (state.tool === 'add' || state.tool === 'pour') tmpColor.set(MATERIALS[state.mat].color).lerp(WHITE, 0.35);
   else tmpColor.set(toolColors[state.tool]);
-  brush.show(started && !rig.cinematic ? h : null, previewRadius(), tmpColor, state.tool === 'add');
+  brush.show(started && !rig.cinematic && !photo.active ? h : null, previewRadius(), tmpColor, state.tool === 'add', walker.active ? rig.camera.position : undefined);
   brush.update(dt, elapsed);
 
   // inspect
@@ -473,6 +590,7 @@ function frame() {
   sky.dust = dustAmt;
   sky.flash = weather.flash;
   sky.windX = climate.windX;
+  updateRainbow(dt);
   sky.update(dt, rig.camera, elapsed);
   (scene.fog as THREE.Fog).color.copy(sky.fogColor);
   updateFog(dt);
@@ -512,8 +630,12 @@ function frame() {
   sound.setFire(stats.fire);
   sound.setDay(sky.dayFactor);
   sound.setWeather(weather.rainHere, Math.hypot(climate.windX, climate.windZ));
+  sound.updateMusic(dt, { day: sky.dayFactor, season: Math.floor(climate.yearT * 4) % 4, rain: weather.rainHere, storm: stormAmt, biome });
+  watchDiscoveries(dt);
 
-  post.closeness = THREE.MathUtils.smoothstep(rig.camera.position.distanceTo(rig.controls.target), 35, 120);
+  // no miniature blur on foot; a murky blue-green under water
+  post.closeness = walker.active ? 0 : THREE.MathUtils.smoothstep(rig.camera.position.distanceTo(rig.controls.target), 35, 120);
+  post.underwater += ((walker.active && walker.underwater ? 1 : 0) - post.underwater) * Math.min(1, dt * 8);
   post.render(dt);
   if (wantShot) {
     wantShot = false;
@@ -546,6 +668,33 @@ function frame() {
   (window as unknown as { __frameMs: number }).__frameMs = frameMsAvg;
 }
 
+let wetSky = 0, bow = 0;
+/** a rainbow: in the sun that follows the rain, while the sun is fairly low (morning or evening) */
+function updateRainbow(dt: number) {
+  const raining = (climate.weather === 2 || climate.weather === 3) && climate.intensity > 0.2;
+  wetSky = raining ? 1 : Math.max(0, wetSky - dt / 90);
+  const sunY = sky.sunDir.y;
+  const low = THREE.MathUtils.smoothstep(sunY, 0.03, 0.12) * (1 - THREE.MathUtils.smoothstep(sunY, 0.55, 0.68));
+  const clear = 1 - THREE.MathUtils.smoothstep(climate.cloud, 0.4, 0.75);
+  const want = Math.min(1, wetSky * 1.5) * low * clear * sky.dayFactor;
+  bow += (want - bow) * Math.min(1, dt / 3);
+  sky.bow = bow;
+}
+
+let watchT = 0;
+/** the journal also watches the sky, the seasons and the night for things worth noting */
+function watchDiscoveries(dt: number) {
+  watchT += dt;
+  if (watchT < 0.5 || !started) return;
+  watchT = 0;
+  journal.seeSeason(Math.floor(climate.yearT * 4) % 4);
+  if (creatures.counts.fireflies > 0) journal.find('fireflies');
+  if (weather.auroraLevel > 0.3) journal.find('aurora');
+  if (weather.shootingStar) journal.find('shooting-star');
+  if (climate.weather === 4 && climate.blizzard && climate.intensity > 0.5) journal.find('blizzard');
+  if (bow > 0.35) journal.find('rainbow');
+}
+
 let daylightSent = -1, daylightT = 0;
 /** the animals in the worker sleep at night: tell it how light it is, now and then */
 function sendDaylight(dt: number) {
@@ -566,13 +715,20 @@ function updateFog(dt: number) {
   const wx = climate.weather;
   const precip = (wx === 4 && climate.blizzard ? 0.9 : PRECIP_HAZE[wx] ?? 0) * climate.intensity;
   const haze = Math.max(precip, THREE.MathUtils.smoothstep(climate.cloud, 0.3, 1) * 0.25);
-  const dist = rig.camera.position.distanceTo(rig.controls.target);
+  const dist = walker.active ? 60 : rig.camera.position.distanceTo(rig.controls.target);
   const near = 220 + (dist * 0.35 - 220) * haze;
   const far = 700 + (dist * 1.6 + 40 - 700) * haze;
   const k = Math.min(1, dt / 2);
   fogNear += (near - fogNear) * k;
   fogFar += (far - fogFar) * k;
   const f = scene.fog as THREE.Fog;
+  if (walker.active && walker.underwater) {
+    // under water you can hardly see past arm's length
+    f.near = 1;
+    f.far = 26;
+    f.color.setRGB(0.04, 0.2, 0.24);
+    return;
+  }
   f.near = fogNear;
   f.far = Math.max(fogNear + 40, fogFar);
 }
@@ -631,7 +787,7 @@ function takeScreenshot() {
   const sh = document.getElementById('shutter')!;
   sh.classList.add('flash');
   requestAnimationFrame(() => sh.classList.remove('flash'));
-  ui.toast('Screenshot saved');
+  if (photo.active) photo.saved(); else ui.toast('Screenshot saved');
 }
 
 function bytesToBase64(b: Uint8Array): string {
@@ -677,6 +833,10 @@ function base64ToBytes(s: string): Uint8Array {
   eventCounts,
   start: () => enterBtn.click(),
   apply: (a: ToolApply) => { send({ t: 'tool', a: { view: viewFrom(a.x, a.z), ...a } }); },
+  journal, walker, photo, input, sound,
+  setWalk,
+  get bow() { return bow; },
+  get music() { return sound.musicStats; },
 };
 
 frame();

@@ -239,7 +239,99 @@ button.ib:disabled { opacity: 0.35; cursor: default; }
 
 #cine-hint { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); font-size: 12px; color: rgba(255,255,255,.55); pointer-events: none; transition: opacity 1s; }
 
+/* the journal button gets a dot while there's a new discovery to read */
+#topbar button.badge::after {
+  content: ''; position: absolute; top: 7px; right: 7px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--accent-2); box-shadow: 0 0 8px var(--accent-2); animation: pulse 1.4s ease-in-out infinite;
+}
+
+/* journal */
+.journal { width: min(820px, 94vw); }
+.journal h2 { margin: 0 0 4px; font-size: 20px; }
+.journal p.sub { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+.journal p.sub .count { color: var(--text); font-weight: 700; }
+.journal .prog { height: 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.1); overflow: hidden; margin-bottom: 6px; }
+.journal .prog i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #7fd1ff, #ffcf7a); transition: width 0.6s ease; }
+.journal h3 { margin: 16px 0 8px; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); display: flex; gap: 8px; align-items: baseline; }
+.journal h3 small { font-weight: 600; opacity: 0.75; letter-spacing: 0; }
+.journal .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+.journal .card {
+  display: flex; gap: 10px; align-items: flex-start; padding: 9px 11px; border-radius: 11px; font-size: 12px; line-height: 1.35;
+  background: rgba(255, 255, 255, 0.07); border: 1px solid var(--stroke);
+}
+.journal .card .i { font-size: 22px; line-height: 1.1; width: 28px; text-align: center; flex: none; }
+.journal .card b { display: block; font-size: 12.5px; margin-bottom: 2px; }
+.journal .card div span { color: var(--muted); }
+.journal .card.locked { background: rgba(0, 0, 0, 0.16); border-style: dashed; }
+.journal .card.locked .i { color: var(--muted); font-weight: 800; font-size: 17px; opacity: 0.55; }
+.journal .card.locked b { color: var(--muted); }
+.journal .card.new { border-color: var(--accent-2); box-shadow: 0 0 0 1px var(--accent-2), 0 0 18px rgba(255, 207, 122, 0.25); }
+.journal .close { position: absolute; top: 12px; right: 12px; }
+
+/* a discovery toast */
+.toast.disc {
+  display: flex; align-items: center; gap: 12px; padding: 10px 18px 10px 13px; animation-duration: 4.4s;
+  border-color: rgba(255, 207, 122, 0.45); max-width: min(460px, 92vw); text-align: left;
+}
+.toast.disc .i { font-size: 28px; line-height: 1; }
+.toast.disc small { display: block; font-size: 10px; letter-spacing: 0.09em; text-transform: uppercase; color: var(--accent-2); }
+.toast.disc b { display: block; font-size: 14px; }
+.toast.disc span { display: block; font-weight: 500; font-size: 12px; color: var(--muted); }
+.toast.disc kbd, #walk-pill kbd, #photo kbd {
+  font-family: inherit; font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 5px; margin: 0 2px;
+  background: rgba(255, 255, 255, 0.12); border: 1px solid var(--stroke);
+}
+
+/* photo mode: the game UI steps aside for a small panel */
+#hud.photo-mode { opacity: 0; }
+#hud.photo-mode > * { pointer-events: none !important; }
+body.photo canvas#view { cursor: grab !important; }
+body.photo canvas#view:active { cursor: grabbing !important; }
+#photo {
+  position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 60; padding: 12px 16px; width: min(660px, 94vw);
+  font-size: 13px; display: flex; flex-direction: column; gap: 9px; transition: opacity 0.3s, transform 0.3s;
+}
+#photo.tucked { opacity: 0; transform: translate(-50%, 24px); pointer-events: none; }
+#photo .ph-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+#photo .ph-head span { color: var(--muted); font-size: 11.5px; }
+#photo .ph-row { display: flex; align-items: center; gap: 12px; }
+#photo .ph-row > label:first-child { width: 84px; color: var(--muted); flex: none; }
+#photo input[type='range'] { flex: 1; accent-color: var(--accent); }
+#photo .ph-clock { width: 66px; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+#photo .ph-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+#photo .chip {
+  appearance: none; padding: 4px 11px; border-radius: 999px; border: 1px solid var(--stroke); background: rgba(255, 255, 255, 0.06);
+  color: var(--text); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; transition: background 0.15s;
+}
+#photo .chip:hover { background: rgba(255, 255, 255, 0.14); }
+#photo .chip.on { background: linear-gradient(160deg, #bfe9ff, #7fd1ff); color: #0d1320; border-color: transparent; }
+#photo .ph-toggles label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+#photo .ph-toggles input { accent-color: var(--accent); }
+#photo .ph-gap { flex: 1; }
+
+/* walk mode */
+#crosshair { position: fixed; left: 50%; top: 50%; z-index: 30; pointer-events: none; transform: translate(-9px, -9px); }
+#crosshair i { display: block; width: 18px; height: 18px; position: relative; }
+#crosshair i::before, #crosshair i::after { content: ''; position: absolute; background: rgba(255, 255, 255, 0.92); box-shadow: 0 0 3px rgba(0, 0, 0, 0.65); border-radius: 1px; }
+#crosshair i::before { left: 8px; top: 0; width: 2px; height: 18px; }
+#crosshair i::after { top: 8px; left: 0; height: 2px; width: 18px; }
+#crosshair span {
+  position: absolute; top: 28px; left: 9px; transform: translateX(-50%); font-size: 12px; font-weight: 700; white-space: nowrap;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8); opacity: 0.9;
+}
+#walk-pill {
+  position: absolute; top: 80px; left: 50%; transform: translateX(-50%); padding: 8px 16px; font-size: 12.5px; white-space: nowrap;
+  display: none; align-items: center; gap: 4px; pointer-events: none !important;
+}
+#walk-pill b { margin-right: 6px; }
+#hud.walking #walk-pill { display: flex; }
+#hud.walking #paused-pill { top: 126px; }
+#hud.walking #palette { display: none; }
+
 @media (max-width: 760px) {
+  #photo { bottom: 8px; padding: 10px; gap: 7px; }
+  #photo .ph-head span { display: none; }
+  #photo .ph-row > label:first-child { width: 64px; }
   #palette { top: auto; bottom: 86px; left: 50%; transform: translateX(-50%); width: auto; max-width: 96vw; }
   #palette .grid { grid-template-columns: repeat(11, 1fr); gap: 5px; }
   #palette .current { display: none; }

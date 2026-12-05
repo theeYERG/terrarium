@@ -75,6 +75,7 @@ function warmUp(ticks: number) {
     sim!.step();
   }
   world.events.length = 0;
+  world.found.clear();
 }
 
 function meshAll(label: string) {
@@ -230,6 +231,7 @@ function flatSlab() {
 
 function resetAfterJump() {
   sim!.resetDynamics();
+  world.found.clear();
 }
 
 /** Restore a snapshot and remesh only the chunks that actually differ (undo is usually local). */

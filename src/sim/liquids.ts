@@ -253,6 +253,7 @@ export class Liquids {
       } else if (nm === M.LAVA) {
         w.set(n, M.OBSIDIAN, 200, 0, 0, Math.max(60, Math.min(255, Math.round(mass[n] * 255))));
         w.newSolids.push(n);
+        w.discover('obsidian', x + 0.5, y + 1, z + 0.5);
         mass[i] -= 0.12;
         this.hooks.steam(x + 0.5, y + 0.8, z + 0.5, 2);
         if (this.sizzleCooldown === 0) { w.event({ t: 'sizzle', x: x + 0.5, y: y + 1, z: z + 0.5 }); this.sizzleCooldown = 3; }
@@ -396,6 +397,7 @@ export class Liquids {
         this.hooks.steam(x + 0.5, yy + 1, z + 0.5, 2);
         w.set(i, M.OBSIDIAN, 500, 0, 0, Math.min(255, Math.round(80 + m * 400)));
         w.newSolids.push(i);
+        w.discover('obsidian', x + 0.5, yy + 1, z + 0.5);
         return true;
       }
     }

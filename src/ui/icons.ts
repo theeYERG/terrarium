@@ -38,5 +38,8 @@ export const ICONS: Record<string, string> = {
   meteor: svg('<circle cx="15.5" cy="15.5" r="4.5"/><path d="M12.3 12.3L4 4M14.2 10.6L8.5 3M10.6 14.2L3 8.5"/>'),
   tornado: svg('<path d="M3 4h18M5 8h13M8 12h9M9 16h5M11 20h2"/>'),
   quake: svg('<path d="M2 12h4l2-5 3 10 3-12 2.5 9 1.5-2H22"/>'),
+  journal: svg('<path d="M5 5.5A2.5 2.5 0 0 1 7.5 3H19v14H7.5A2.5 2.5 0 0 0 5 19.5z"/><path d="M5 19.5A2 2 0 0 0 7 21h12v-4"/><path d="M9 7.5h6M9 10.5h4"/>'),
+  aperture: svg('<circle cx="12" cy="12" r="9"/><path d="M14.08 8.4l5.17 8.95M9.92 8.4h10.33M7.84 12l5.17-8.95M9.92 15.6L4.76 6.65M14.08 15.6H3.75M16.16 12l-5.17 8.95"/>'),
+  walk: svg('<circle cx="13.5" cy="4.5" r="1.8"/><path d="M13 7.6L11.4 13l-2.6 3.8L7.4 21M11.4 13l3 3.3.6 4.7M12.7 8.8L9.3 11.4M12.7 8.8l3.5 2.9"/>'),
   volcano: svg('<path d="M2 21l6.5-10h7L22 21z"/><path d="M8.5 11l1.8 2.2 1.7-1.7 1.7 1.7 1.8-2.2"/><path d="M12 8V3M9 5.5L7.5 3M15 5.5L16.5 3"/>'),
 };

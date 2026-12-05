@@ -54,6 +54,8 @@ export class SkyRig {
   dust = 0;
   flash = 0;
   windX = 0;
+  /** 0..1: how strongly a rainbow shows opposite the sun (main.ts raises it after rain) */
+  bow = 0;
   private center: THREE.Vector3;
   fogColor = new THREE.Color();
   private dayTop = DAY_TOP.clone();
@@ -83,6 +85,7 @@ export class SkyRig {
         uMoon: { value: new THREE.Vector3() },
         uSunCol: { value: new THREE.Color() },
         uNight: { value: 0 },
+        uBow: { value: 0 },
       },
       vertexShader: /* glsl */ `
         varying vec3 vDir;
@@ -93,8 +96,9 @@ export class SkyRig {
         }`,
       fragmentShader: /* glsl */ `
         uniform vec3 uTop, uHor, uBot, uSun, uMoon, uSunCol;
-        uniform float uNight;
+        uniform float uNight, uBow;
         varying vec3 vDir;
+        vec3 hue(float h) { return clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0); }
         void main() {
           vec3 d = normalize(vDir);
           float y = d.y;
@@ -105,6 +109,21 @@ export class SkyRig {
           float md = dot(d, uMoon);
           float moon = smoothstep(0.9992, 0.9995, md);
           col += vec3(0.75, 0.8, 0.95) * (moon * 1.4 + pow(max(md, 0.0), 300.0) * 0.25) * uNight;
+          if (uBow > 0.002) {
+            // a rainbow: a ring 40.4..42.8 degrees around the point opposite the sun, red on the outside;
+            // a fainter second bow 50..53 degrees out with its colours the other way round; the sky a
+            // little brighter inside the bow and a little darker between the two (Alexander's band).
+            // Seen from up here the ring can close below the horizon, over the cloud sea.
+            float ang = degrees(acos(clamp(-dot(d, uSun), -1.0, 1.0)));
+            float p = (ang - 40.4) / 2.4, s = (ang - 50.0) / 3.0;
+            vec3 bow = vec3(0.0);
+            if (p > 0.0 && p < 1.0) bow += hue(0.75 * (1.0 - p)) * sin(p * 3.14159);
+            if (s > 0.0 && s < 1.0) bow += hue(0.75 * s) * sin(s * 3.14159) * 0.38;
+            float k = uBow * mix(0.5, 1.0, smoothstep(-0.06, 0.03, y));
+            float lum = dot(col, vec3(0.3, 0.55, 0.15));
+            col *= 1.0 + k * (0.1 * smoothstep(42.0, 26.0, ang) - 0.08 * smoothstep(42.6, 44.5, ang) * smoothstep(50.5, 48.5, ang));
+            col += bow * k * (0.18 + 0.6 * lum);
+          }
           gl_FragColor = vec4(col, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
@@ -238,6 +257,7 @@ export class SkyRig {
     u.uMoon.value.copy(moonDir);
     u.uSunCol.value.copy(sunCol).multiplyScalar((day * 0.8 + 0.05) * (1 - ov * 0.92));
     u.uNight.value = 1 - day;
+    u.uBow.value = this.bow;
     this.starMat.uniforms.uNight.value = Math.pow(1 - day, 1.5) * 1.3 * (1 - Math.min(1, ov * 1.3));
     this.starMat.uniforms.uTime.value = elapsed;
 

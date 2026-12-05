@@ -209,7 +209,7 @@ export class Animals {
     a.vx = vx; a.vy = vy; a.vz = vz;
     a.fear = 4;
     a.fx = vx; a.fz = vz;
-    if (a.kind === A_SHEEP && vy > 6) this.w.event({ t: 'disc', x: a.x, y: a.y, z: a.z, d: 'flying-sheep' });
+    if (a.kind === A_SHEEP && vy > 6) this.w.discover('flying-sheep', a.x, a.y, a.z);
   }
 
   /** run away from a spot */
@@ -361,7 +361,7 @@ export class Animals {
       if (a.kind === A_SHEEP && a.wool > 0.3) {
         a.wool = 0;
         w.event({ t: 'puff', x: a.x, y: a.y + 0.7, z: a.z, c: 0x3b3632 });
-        w.event({ t: 'disc', x: a.x, y: a.y, z: a.z, d: 'black-sheep' });
+        w.discover('black-sheep', a.x, a.y, a.z);
       }
       // a moment in the flames is survivable, staying in them is not
       a.hurt += dt * (heat > sp.burn * 2.4 ? 1 : 0.25);
@@ -560,7 +560,7 @@ export class Animals {
         a.vx = Math.cos(a.yaw) * 1.4; a.vz = -Math.sin(a.yaw) * 1.4;
         a.y = yi + 0.9;
         w.event({ t: 'splash', x: a.x, y: a.y, z: a.z });
-        w.event({ t: 'disc', x: a.x, y: a.y, z: a.z, d: 'leaping-fish' });
+        w.discover('leaping-fish', a.x, a.y, a.z);
       }
       return true;
     }

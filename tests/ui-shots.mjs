@@ -14,7 +14,7 @@ await page.keyboard.press('?');
 await page.waitForTimeout(300);
 await page.screenshot({ path: 'shots/ui-help.png' });
 await page.keyboard.press('Escape');
-await page.click('#topbar button:nth-child(16)'); // settings
+await page.click('#btn-settings');
 await page.waitForTimeout(300);
 await page.screenshot({ path: 'shots/ui-settings.png' });
 await page.keyboard.press('Escape');
