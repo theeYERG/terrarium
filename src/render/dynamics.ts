@@ -231,6 +231,7 @@ export class DropRenderer {
   private cWater = new THREE.Color(0x8fd0ea);
   private cOil = new THREE.Color(0x3a2a18);
   private cAcid = new THREE.Color(0x9cf04a);
+  private cNitro = new THREE.Color(0xe4f6ff);
 
   constructor(scene: THREE.Scene) {
     const g = new THREE.IcosahedronGeometry(0.2, 0);
@@ -268,7 +269,7 @@ export class DropRenderer {
         if (nl < 2000) this.lava.setMatrixAt(nl++, this.dummy.matrix);
       } else if (nw < 6000) {
         this.water.setMatrixAt(nw, this.dummy.matrix);
-        this.water.setColorAt(nw, type === M.OIL ? this.cOil : type === M.ACID ? this.cAcid : this.cWater);
+        this.water.setColorAt(nw, type === M.OIL ? this.cOil : type === M.ACID ? this.cAcid : type === M.NITROGEN ? this.cNitro : this.cWater);
         nw++;
       }
     }
@@ -320,7 +321,7 @@ void main() {
 export class GasRenderer {
   private smoke: THREE.InstancedMesh;
   private fire: THREE.InstancedMesh;
-  private data: Float32Array = new Float32Array(0);
+  data: Float32Array = new Float32Array(0);
   private dummy = new THREE.Object3D();
   uniforms = {
     uLightDir: { value: new THREE.Vector3(0, 1, 0) },
@@ -368,7 +369,18 @@ export class GasRenderer {
       this.dummy.position.set(d[o] + d[o + 3] * t, d[o + 1] + d[o + 4] * t, d[o + 2] + d[o + 5] * t);
       this.dummy.rotation.set(seed + time * 0.4, seed * 1.7 + time * 0.3, seed * 0.3);
       const fadeIn = smooth(0, 0.12, age), fadeOut = 1 - smooth(0.45, 1, age);
-      if (type === 0 || type === 3) {
+      if (type === 4) {
+        // firework rocket: a small white-hot head (the sparkling trail comes from Particles)
+        this.dummy.scale.setScalar(0.3);
+        this.dummy.updateMatrix();
+        if (nf >= 3000) continue;
+        this.fire.setMatrixAt(nf, this.dummy.matrix);
+        const k = nf * 3;
+        fCol[k] = 2.4; fCol[k + 1] = 1.9; fCol[k + 2] = 1.2;
+        fAl[nf] = 1;
+        fEm[nf] = 1;
+        nf++;
+      } else if (type === 0 || type === 3) {
         // fire: shrinks and reddens as it rises; sparks are tiny and bright
         const s = type === 3 ? 0.18 : (0.75 * (1 - age) + 0.2) * (0.85 + 0.3 * Math.sin(time * 14 + seed * 9));
         this.dummy.scale.setScalar(s);
@@ -382,17 +394,23 @@ export class GasRenderer {
         fEm[nf] = 1;
         nf++;
       } else {
-        const steam = type === 2;
-        const s = (steam ? 0.4 + age * 1.3 : 0.5 + age * 2.0) * easeOut(Math.min(1, age * 2.5 + 0.3));
+        const steam = type === 2, frost = type === 5;
+        const s = (frost ? 0.5 + age * 1.6 : steam ? 0.4 + age * 1.3 : 0.5 + age * 2.0) * easeOut(Math.min(1, age * 2.5 + 0.3));
         this.dummy.scale.setScalar(s);
         this.dummy.updateMatrix();
         if (ns >= 5000) continue;
         this.smoke.setMatrixAt(ns, this.dummy.matrix);
         const k = ns * 3;
-        const g = steam ? 0.97 : 0.36 + (seed % 1) * 0.12;
-        sCol[k] = g; sCol[k + 1] = g; sCol[k + 2] = g * (steam ? 1.02 : 1.05);
-        sAl[ns] = (steam ? 0.28 : 0.55) * fadeIn * fadeOut;
-        sEm[ns] = steam ? 0.35 : 0;
+        if (frost) {
+          sCol[k] = 0.88; sCol[k + 1] = 0.95; sCol[k + 2] = 1.0;
+          sAl[ns] = 0.3 * fadeIn * fadeOut;
+          sEm[ns] = 0.5;
+        } else {
+          const g = steam ? 0.97 : 0.36 + (seed % 1) * 0.12;
+          sCol[k] = g; sCol[k + 1] = g; sCol[k + 2] = g * (steam ? 1.02 : 1.05);
+          sAl[ns] = (steam ? 0.28 : 0.55) * fadeIn * fadeOut;
+          sEm[ns] = steam ? 0.35 : 0;
+        }
         ns++;
       }
     }

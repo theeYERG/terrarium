@@ -8,11 +8,11 @@
 //   6. gas particles, trees, rigid bodies, structural collapse
 
 import { BASE_TPS, CHUNKS, CS, CX, CY, CZ, LAYER, SX, SY, SZ, VOLUME } from './constants.ts';
-import { Gas, GAS_FIRE, GAS_SMOKE, GAS_SPARK, GAS_STEAM } from './gas.ts';
+import { FIREWORK_COLORS, Gas, GAS_FIRE, GAS_FROST, GAS_ROCKET, GAS_SMOKE, GAS_SPARK, GAS_STEAM } from './gas.ts';
 import { Liquids, nb } from './liquids.ts';
 import { glowLevel } from './mesher.ts';
 import {
-  M, MATERIALS, State, T_COND, T_FLAM, T_FREEZE, T_IGNITE, T_MELT, T_MELT_TO, T_RELAX, T_STATE,
+  M, MAT_TABLE, MATERIALS, State, T_COND, T_FLAM, T_FREEZE, T_IGNITE, T_MELT, T_MELT_TO, T_RELAX, T_STATE,
 } from './materials.ts';
 import { KIND_GRAIN, KIND_ROCK, Physics } from './physics.ts';
 import { Structure } from './structure.ts';
@@ -30,7 +30,7 @@ export interface TickStats {
   physicsMs: number;
 }
 
-const IS_POWDER = new Uint8Array(32);
+const IS_POWDER = new Uint8Array(MAT_TABLE);
 for (const m of MATERIALS) IS_POWDER[m.id] = m.state === State.POWDER ? 1 : 0;
 
 export class Simulator {
@@ -51,6 +51,7 @@ export class Simulator {
     this.liquids = new Liquids(w, {
       steam: (x, y, z, n) => { for (let k = 0; k < n; k++) this.gas.spawn(GAS_STEAM, x + (w.rng.next() - 0.5), y, z + (w.rng.next() - 0.5), 0, 2); },
       smoke: (x, y, z) => this.gas.spawn(GAS_SMOKE, x, y, z, 0, 1),
+      frost: (x, y, z) => this.gas.spawn(GAS_FROST, x, y, z, 0, 0.4),
     });
     this.gas.liquids = this.liquids;
     this.physics = new Physics(w);
@@ -303,11 +304,31 @@ export class Simulator {
     const w = this.w;
     const rng = w.rng;
     const g = this.gas;
-    // put out by water next to it
+    if (m === M.FIREWORK) {
+      // a lit fuse fizzles for a moment, then the rocket goes
+      w.life[i] = Math.min(255, w.life[i] + 1);
+      if (rng.next() < 0.25) g.spawn(GAS_SPARK, x + 0.5, y + 1, z + 0.5, (rng.next() - 0.5) * 5, 0.5, (rng.next() - 0.5) * 5);
+      if (w.life[i] > 4 + ((i * 7) % 11)) this.launchFirework(i, x, y, z);
+      return;
+    }
+    const thermite = m === M.THERMITE;
+    // put out by water (or liquid nitrogen) next to it; thermite keeps burning underwater
     for (let k = 0; k < 6; k++) {
       const n = nb(i, x, y, z, k);
-      if (n >= 0 && w.mat[n] === M.WATER) { w.flags[i] &= ~F_BURNING; g.spawn(GAS_STEAM, x + 0.5, y + 1, z + 0.5); return; }
+      if (n < 0) continue;
+      const nm = w.mat[n];
+      if (nm !== M.WATER && nm !== M.NITROGEN) continue;
+      if (thermite) {
+        w.mass[n] -= 0.04;
+        if (w.mass[n] < 0.02) w.set(n, M.AIR, 300); else w.wakeLiquid(n);
+        if (rng.next() < 0.3) g.spawn(GAS_STEAM, x + rng.next(), y + 1, z + rng.next(), 0, 2);
+        continue;
+      }
+      w.flags[i] &= ~F_BURNING;
+      g.spawn(nm === M.WATER ? GAS_STEAM : GAS_FROST, x + 0.5, y + 1, z + 0.5);
+      return;
     }
+    if (thermite) { this.burnThermite(i, x, y, z); return; }
     const top = y < SY - 1 ? i + LAYER : -1;
     const exposed = top >= 0 && (w.mat[top] === M.AIR || T_STATE[w.mat[top]] === State.GAS);
     const strength = T_FLAM[m] + 0.2;
@@ -317,16 +338,102 @@ export class Simulator {
     w.temp[i] = Math.max(w.temp[i], 650);
     w.life[i] = Math.min(255, w.life[i] + 1);
     if (m === M.GRASS) {
-      // grass burns off and leaves the dirt behind (colour blends from green to brown)
-      if (w.life[i] > 40) { w.set(i, M.DIRT, 260, 0, 0, w.fill[i]); }
+      // grass burns off and leaves the dirt behind (colour blends from green to brown),
+      // sometimes with a dusting of ash that helps it grow back
+      if (w.life[i] > 40) {
+        w.set(i, M.DIRT, 260, 0, 0, w.fill[i]);
+        if (top >= 0 && w.mat[top] === M.AIR && rng.next() < 0.35) w.set(top, M.ASH, 200, 0, 0, 40);
+      }
     } else if (m === M.OIL) {
       // handled by the liquid side (mass burns away)
     } else {
-      const rate = m === M.LEAVES ? 9 : m === M.WOOD ? 1.6 : m === M.GUNPOWDER ? 255 : 4;
+      // coal burns long and hot, leaves burn in a flash
+      const rate = m === M.LEAVES ? 9 : m === M.WOOD ? 1.6 : m === M.COAL ? 0.55 : m === M.SEED ? 6 : m === M.GUNPOWDER ? 255 : 4;
+      if (m === M.COAL) { w.temp[i] = Math.max(w.temp[i], 950); w.markHot(i); }
       const nf = w.fill[i] - rate;
-      if (nf < 14) { w.set(i, M.AIR, 400); g.spawn(GAS_SMOKE, x + 0.5, y + 0.8, z + 0.5, 0, 1.5); }
-      else w.setFill(i, nf);
+      if (nf < 14) {
+        // what's left is a little ash (it falls and piles up like any powder)
+        const ash = m === M.COAL ? 1 : m === M.WOOD ? 0.55 : m === M.SEED ? 0.3 : m === M.LEAVES ? 0.25 : 0;
+        if (rng.next() < ash) w.set(i, M.ASH, 320, 0, 0, m === M.COAL ? 80 : m === M.WOOD ? 64 : 34);
+        else w.set(i, M.AIR, 400);
+        g.spawn(GAS_SMOKE, x + 0.5, y + 0.8, z + 0.5, 0, 1.5);
+      } else w.setFill(i, nf);
     }
+  }
+
+  /** Thermite: white-hot (2500 °C), melts what it touches and leaves molten slag. */
+  private burnThermite(i: number, x: number, y: number, z: number) {
+    const w = this.w, rng = w.rng, g = this.gas;
+    w.temp[i] = 2500;
+    w.markHot(i);
+    for (let k = 0; k < 6; k++) {
+      const n = nb(i, x, y, z, k);
+      if (n < 0) continue;
+      if (w.temp[n] < 1800) w.temp[n] = 1800;
+      w.markHot(n);
+      w.keepAwake(n);
+      // whatever it touches melts right away, even good heat conductors like metal
+      const nm = w.mat[n], st = T_STATE[nm];
+      if ((st === State.SOLID || st === State.POWDER) && nm !== M.THERMITE && T_MELT[nm] < 2400 && rng.next() < 0.03) {
+        this.melt(n, n & 127, n >> 14, (n >> 7) & 127, nm, 1900);
+      }
+    }
+    if (rng.next() < 0.75) g.spawn(GAS_FIRE, x + rng.next(), y + 0.9, z + rng.next(), 0, 2.2);
+    if (rng.next() < 0.3) g.spawn(GAS_SPARK, x + 0.5, y + 1, z + 0.5, (rng.next() - 0.5) * 10, 2 + rng.next() * 5, (rng.next() - 0.5) * 10);
+    if (rng.next() < 0.03) g.spawn(GAS_SMOKE, x + 0.5, y + 1.4, z + 0.5, 0, 1.5);
+    const nf = w.fill[i] - 3;
+    if (nf < 14) w.set(i, M.LAVA, 2000, 0, 0, 0.35);
+    else w.setFill(i, nf);
+  }
+
+  /** A lit firework cell shoots a rocket and lights the fuse of the ones next to it. */
+  private launchFirework(i: number, x: number, y: number, z: number) {
+    const w = this.w, r = w.rng;
+    w.set(i, M.AIR, 320);
+    // the launch lights the fuses of the fireworks close by (hot too, so a piece that
+    // tumbles off the pile still goes off where it lands)
+    for (let dy = -2; dy <= 2; dy++) {
+      const yy = y + dy;
+      if (yy < 0 || yy >= SY) continue;
+      for (let dz = -3; dz <= 3; dz++) {
+        const zz = z + dz;
+        if (zz < 0 || zz >= SZ) continue;
+        for (let dx = -3; dx <= 3; dx++) {
+          const xx = x + dx;
+          if (xx < 0 || xx >= SX) continue;
+          const n = xx + zz * SX + yy * LAYER;
+          if (w.mat[n] !== M.FIREWORK || (w.flags[n] & F_BURNING)) continue;
+          w.flags[n] |= F_BURNING; w.life[n] = 0; w.temp[n] = Math.max(w.temp[n], 600); w.markHot(n); w.keepAwake(n);
+        }
+      }
+    }
+    if (this.gas.rockets >= 60) {
+      // too many in the air already: a small pop on the spot instead
+      w.event({ t: 'firework', x: x + 0.5, y: y + 1.5, z: z + 0.5, c: FIREWORK_COLORS[r.int(FIREWORK_COLORS.length)], r: 0.35 });
+      return;
+    }
+    // rockets from inside a pile come out of its top instead of hitting the cells above
+    let sy = y + 1;
+    while (sy < SY - 1 && sy < y + 12) {
+      const a = x + z * SX + sy * LAYER, st = T_STATE[w.mat[a]];
+      if ((st !== State.SOLID && st !== State.POWDER) || w.fill[a] < SOLID_FILL) break;
+      sy++;
+    }
+    this.gas.spawn(GAS_ROCKET, x + 0.5, sy + 0.2, z + 0.5, (r.next() - 0.5) * 7, 18 + r.next() * 13, (r.next() - 0.5) * 7, 0.8 + r.next() * 0.7);
+    this.gas.rockets++;
+    if (r.next() < 0.6) w.event({ t: 'launch', x: x + 0.5, y: y + 0.5, z: z + 0.5 });
+  }
+
+  /** Is there water, ice, snow or liquid nitrogen right next to this cell? */
+  private wetNear(i: number, x: number, y: number, z: number): boolean {
+    const mat = this.w.mat;
+    for (let k = 0; k < 6; k++) {
+      const n = nb(i, x, y, z, k);
+      if (n < 0) continue;
+      const m = mat[n];
+      if (m === M.WATER || m === M.ICE || m === M.SNOW || m === M.NITROGEN) return true;
+    }
+    return false;
   }
 
   // ───────────────────────────── heat ─────────────────────────────
@@ -397,13 +504,21 @@ export class Simulator {
               }
             } else if (m === M.LAVA) {
               if (!(flags[i] & F_SOURCE) && nt < 750 && rng.next() < 0.15) {
-                // lava crusts over into obsidian (the shader blends the glow out)
-                w.set(i, M.OBSIDIAN, nt, 0, 0, Math.max(60, Math.min(255, Math.round(w.mass[i] * 255))));
+                // lava crusts over: quenched by water it becomes glassy obsidian, cooling
+                // slowly in the open it becomes grey basalt (the shader blends the glow out)
+                const to = this.wetNear(i, x, y, z) ? M.OBSIDIAN : M.BASALT;
+                w.set(i, to, nt, 0, 0, Math.max(60, Math.min(255, Math.round(w.mass[i] * 255))));
                 if (w.newSolids.length < 4000) w.newSolids.push(i);
               }
             } else if (m === M.ACID && nt > 300) {
               this.gas.spawn(GAS_SMOKE, x + 0.5, y + 0.8, z + 0.5, 0, 1.5);
               w.set(i, M.AIR, nt);
+            } else if (m === M.NITROGEN && nt > -150) {
+              // boiling: latent heat keeps it at -196 °C while it lasts, the vapour is a cold mist
+              w.mass[i] -= 0.025 + Math.min(0.08, (nt + 150) * 0.0006);
+              temp[i] = -196;
+              if (rng.next() < 0.45) this.gas.spawn(GAS_FROST, x + rng.next(), y + 0.9, z + rng.next(), 0, 0.5);
+              if (w.mass[i] < 0.02) w.set(i, M.AIR, -110); else w.wakeLiquid(i);
             }
             if (T_FLAM[m] > 0 && nt >= T_IGNITE[m] && !(flags[i] & F_BURNING) && rng.next() < T_FLAM[m] * 0.3) flags[i] |= F_BURNING;
             continue;
@@ -450,9 +565,9 @@ export class Simulator {
     }
     w.flags[i] |= F_BURNING;
     w.life[i] = 0;
-    w.temp[i] = Math.max(w.temp[i], 600);
+    w.temp[i] = Math.max(w.temp[i], m === M.THERMITE ? 2500 : 600);
     w.keepAwake(i);
-    if (w.rng.next() < 0.05) w.event({ t: 'ignite', x: x + 0.5, y: y + 0.5, z: z + 0.5 });
+    if (m === M.THERMITE || w.rng.next() < 0.05) w.event({ t: 'ignite', x: x + 0.5, y: y + 0.5, z: z + 0.5 });
   }
 
   // ───────────────────────────── random ticks ─────────────────────────────
@@ -463,8 +578,10 @@ export class Simulator {
     for (let s = 0; s < count; s++) {
       const i = rng.u32() % VOLUME;
       const m = mat[i];
-      if (m !== M.DIRT && m !== M.GRASS && m !== M.MUD) continue;
+      if (m !== M.DIRT && m !== M.GRASS && m !== M.MUD && m !== M.ASH && m !== M.CRYSTAL) continue;
       const x = i & 127, z = (i >> 7) & 127, y = i >> 14;
+      if (m === M.ASH) { this.ashTick(i, x, y, z); continue; }
+      if (m === M.CRYSTAL) { this.crystalTick(i, x, y, z); continue; }
       if (m === M.MUD) {
         let wet = false;
         for (let k = 0; k < 6; k++) { const n = nb(i, x, y, z, k); if (n >= 0 && mat[n] === M.WATER) wet = true; }
@@ -490,6 +607,30 @@ export class Simulator {
         }
       }
       if (nearGrass && this.nearWater(x, y, z, 6)) w.set(i, M.GRASS, undefined, 0, 0, w.fill[i]);
+    }
+  }
+
+  /** Ash on soil slowly sinks in and makes it fertile: bare dirt under it turns green. */
+  private ashTick(i: number, x: number, y: number, z: number) {
+    const w = this.w;
+    if (y === 0) return;
+    const below = i - LAYER;
+    const bm = w.mat[below];
+    if (bm !== M.DIRT && bm !== M.GRASS && bm !== M.MUD) return;
+    const nf = w.fill[i] - 40;
+    if (nf < 14) w.set(i, M.AIR); else w.setFill(i, nf);
+    if (bm === M.DIRT && w.fill[below] >= 150 && this.isLit(x, y - 1, z)) w.set(below, M.GRASS, undefined, 0, 0, w.fill[below]);
+  }
+
+  /** Crystals grow slowly where it's dark and damp (caves near water). */
+  private crystalTick(i: number, x: number, y: number, z: number) {
+    const w = this.w, rng = w.rng;
+    if (rng.next() > 0.4 || this.isLit(x, y, z) || !this.nearWater(x, y, z, 5)) return;
+    if (w.fill[i] < 235) { w.setFill(i, Math.min(255, w.fill[i] + 45)); return; }
+    const n = nb(i, x, y, z, rng.int(6));
+    if (n >= 0 && w.mat[n] === M.AIR) {
+      w.set(n, M.CRYSTAL, undefined, 0, 0, 60);
+      w.event({ t: 'puff', x: x + 0.5, y: y + 0.6, z: z + 0.5, c: 0xc9a6ff });
     }
   }
 
@@ -535,7 +676,7 @@ export class Simulator {
           if (dist > RG) continue;
           const i = x + z * SX + y * LAYER;
           const m = mat[i];
-          if (m === M.GUNPOWDER) { w.temp[i] = Math.max(w.temp[i], 450); w.keepAwake(i); w.markHot(i); continue; }
+          if (m === M.GUNPOWDER || m === M.FIREWORK || m === M.THERMITE) { w.temp[i] = Math.max(w.temp[i], 450, T_IGNITE[m] + 80); w.keepAwake(i); w.markHot(i); continue; }
           if (dist > R) {
             if (m === M.GRASS && rng.next() < 0.6 * (1 - (dist - R) / (RG - R))) w.set(i, M.DIRT, undefined, 0, 0, w.fill[i]);
             continue;

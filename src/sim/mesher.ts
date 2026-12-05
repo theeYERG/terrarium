@@ -10,7 +10,7 @@
 // the liquid surface tucks inside the terrain instead of leaving seams.
 
 import { CS, CX, CZ, LAYER, SX, SY, SZ } from './constants.ts';
-import { M, MAT_COUNT, State, T_STATE } from './materials.ts';
+import { M, MAT_TABLE, State, T_STATE } from './materials.ts';
 import type { World } from './world.ts';
 
 export interface TerrainBuffers {
@@ -62,14 +62,23 @@ export const PALETTE: Record<number, [number, number, number]> = {
   [M.SPRING]: [0x6fa9b8, 0x5f97a6, 0x4f8594],
   [M.EMBER]: [0xffa050, 0xff8a3a, 0xf07028],
   [M.LAVA]: [0xff7a2a, 0xff6a1e, 0xf05a14],
+  [M.SEED]: [0xbca468, 0xa58a4a, 0x8aa84c],
+  [M.ASH]: [0xb3b3b8, 0xa0a0a6, 0x8d8d94],
+  [M.CLAY]: [0xbe8f73, 0xad7c61, 0x9a6c53],
+  [M.BRICK]: [0xc76a4d, 0xb3583f, 0x9d4a35],
+  [M.COAL]: [0x4a4a52, 0x3a3a41, 0x2d2d33],
+  [M.THERMITE]: [0xa4604a, 0x8f523d, 0x7a4533],
+  [M.FIREWORK]: [0xe8606a, 0xd8434f, 0xf2c84b],
+  [M.BASALT]: [0x5d5d66, 0x4d4d55, 0x3f3f46],
+  [M.CRYSTAL]: [0xcfb0ff, 0xab8ef2, 0x8ad8f4],
 };
 const CLIFF = [0xa27a55, 0x8d6a49, 0x7a5c40]; // steep grass faces
 const ROCKFACE = [0xa9adb2, 0x969ba1, 0x84898f]; // steep snow faces
 
-const PAL_R = new Float32Array(MAT_COUNT * 3);
-const PAL_G = new Float32Array(MAT_COUNT * 3);
-const PAL_B = new Float32Array(MAT_COUNT * 3);
-for (let m = 0; m < MAT_COUNT; m++) {
+const PAL_R = new Float32Array(MAT_TABLE * 3);
+const PAL_G = new Float32Array(MAT_TABLE * 3);
+const PAL_B = new Float32Array(MAT_TABLE * 3);
+for (let m = 0; m < MAT_TABLE; m++) {
   const p = PALETTE[m] ?? [0x999999, 0x888888, 0x777777];
   for (let k = 0; k < 3; k++) {
     PAL_R[m * 3 + k] = (p[k] >> 16) & 255;
@@ -80,8 +89,8 @@ for (let m = 0; m < MAT_COUNT; m++) {
 const hexR = (h: number) => (h >> 16) & 255, hexG = (h: number) => (h >> 8) & 255, hexB = (h: number) => h & 255;
 
 /** Cells that form terrain (meshed by the terrain pass). */
-export const IS_TERRAIN = new Uint8Array(MAT_COUNT);
-for (let m = 0; m < MAT_COUNT; m++) IS_TERRAIN[m] = T_STATE[m] === State.SOLID || T_STATE[m] === State.POWDER ? 1 : 0;
+export const IS_TERRAIN = new Uint8Array(MAT_TABLE);
+for (let m = 0; m < MAT_TABLE; m++) IS_TERRAIN[m] = T_STATE[m] === State.SOLID || T_STATE[m] === State.POWDER ? 1 : 0;
 
 export function hash3(x: number, y: number, z: number): number {
   let h = (x * 374761393 + y * 668265263 + z * 2147483647) | 0;
@@ -225,10 +234,19 @@ export function meshChunk(world: World, c: number, doTerrain = true): ChunkMesh 
       // samples sit at cell centres: cube corner (0,0,0) is the centre of cell (x,y,z)
       let fx = x + 0.5 + px, fy = y + 0.5 + py, fz = z + 0.5 + pz;
       if (isTerrain) {
-        // hand-made look: a little jitter seeded by the world position of the cube
-        fx += (hash3(wx, wy, wz) - 0.5) * 0.3;
-        fy += (hash3(wx + 71, wy, wz + 13) - 0.5) * 0.18;
-        fz += (hash3(wx, wy + 37, wz - 29) - 0.5) * 0.3;
+        let crystal = false;
+        for (let k = 0; k < 8; k++) if (smat[base + COFF[k]] === M.CRYSTAL && dens[base + COFF[k]] > 0) { crystal = true; break; }
+        if (crystal) {
+          // crystals: big jagged facets pushed mostly upward, like a cluster of shards
+          fx += (hash3(wx, wy, wz) - 0.5) * 0.9;
+          fy += hash3(wx + 71, wy, wz + 13) * 0.95 - 0.2;
+          fz += (hash3(wx, wy + 37, wz - 29) - 0.5) * 0.9;
+        } else {
+          // hand-made look: a little jitter seeded by the world position of the cube
+          fx += (hash3(wx, wy, wz) - 0.5) * 0.3;
+          fy += (hash3(wx + 71, wy, wz + 13) - 0.5) * 0.18;
+          fz += (hash3(wx, wy + 37, wz - 29) - 0.5) * 0.3;
+        }
       } else {
         fx += (hash3(wx, wy, wz) - 0.5) * 0.3;
         fz += (hash3(wx + 5, wy, wz + 3) - 0.5) * 0.3;

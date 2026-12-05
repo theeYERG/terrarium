@@ -1,72 +1,105 @@
-# Terrarium – Plan (v2: low poly + smooth motion)
+# Terrarium – Plan (v3: living worlds)
 
-v1 (blocky voxels, cell-by-cell CA) is described in git history (`git show c5ae228:PLAN.md`).
-v2 keeps the voxel grid as the *data* but changes how it is drawn and how things move.
+v1 (blocky voxels) and v2 (low poly + smooth motion) are in git history
+(`git show c5ae228:PLAN.md`, `git show 7d5650e:PLAN.md`). v3 keeps everything from v2 and
+turns the diorama into a small living world you can play god in.
 
-## Architecture
+## Where the ideas came from
+
+| Idea | Inspired by |
+| --- | --- |
+| Many interacting elements (fireworks, thermite, liquid nitrogen, clay → brick, seeds) | The Powder Toy, Sandboxels (500+ elements, seeds that need soil) |
+| God powers: lightning, meteor, tornado, earthquake, volcano, raise / lower land | WorldBox (disasters, the "shovel"), From Dust (terrain is the main tool) |
+| Plants that spread, a forest that grows back after a fire | From Dust ("seed the soil with plant life"), Terra Nil (restoration) |
+| Small animals that react to your edits, birds landing on things | Tiny Glade (sheep that react when the ground changes), Equilinox |
+| Seasons and weather that change how creatures behave | Ecosystem Architect, EcoGenesis (rain, floods, storms) |
+| Satisfying placement sounds, photo mode with a scrubbable sun | Townscaper, Tiny Glade |
+| A journal of discoveries as gentle goals without pressure | alchemy-style discovery games, Islanders' calm goals |
+
+All the art, models, names and rules here are our own; nothing is copied from those games.
+
+## Features
+
+### 1. New materials (10)
+Seed · Ash · Clay · Brick · Coal · Thermite · Firework · Liquid nitrogen · Basalt · Crystal
+- seeds sprout into saplings on soil with light and a little water
+- fires leave ash, which makes grass and seeds grow faster and washes away in rain
+- clay fires into brick in heat, coal burns long and hot, thermite burns at ~2500 °C and
+  melts metal and stone
+- fireworks launch rockets that burst into coloured sparks
+- liquid nitrogen boils away into cold mist and flash-freezes water, fire and lava
+- lava that cools on land becomes basalt (in water it still becomes obsidian)
+- crystal slowly grows where water drips on it in the dark, and glows
+
+### 2. Biomes (5 island types)
+Meadow (the v2 island) · Desert (dunes, striped mesas, an oasis, cacti, palms) ·
+Tundra (snow, an iced-over lake, pines, ice spikes, a frozen waterfall) ·
+Volcanic (a crater with a lava lake, a lava river and lavafall, basalt, ash, dead trees,
+hot springs) · Tropical (beaches, a turquoise lagoon, palms, coral rocks, jungle waterfall).
+Each biome has its own climate, plants, animals and weather. Seeds and biomes are shareable
+links (`?seed=123&biome=desert`).
+
+### 3. Weather, seasons and sky
+- seasons cycle (spring → summer → autumn → winter, 2 min each by default, or lock one):
+  leaf colours, frost, snow cover, the lake freezes over in winter and thaws in spring
+- weather: clear, cloudy, rain, thunderstorm, snow, fog (automatic per biome/season, or forced)
+- rain fills dug pits, darkens and wets the ground, puts out fires, hisses on lava
+- lightning strikes tall things: sets trees on fire, fuses sand into glass (fulgurite)
+- wind drifts smoke, fire, rain, snow, clouds and makes trees sway harder
+- rainbows after rain, aurora on cold nights, shooting stars, underwater caustics
+
+Climate model: each biome sets the ambient temperature profile once (so the heat simulation
+stays cheap). The season is a global offset that is only applied when checking phase changes
+and in slow "random ticks" for exposed surfaces (lake freezes from the top, snow builds up,
+spring melts it), never by re-heating the whole grid. Snowfall and rain pooling are batched
+per region so only a couple of chunks remesh per tick.
+
+### 4. Life
+- grass and flowers spread and regrow with the seasons, sheep graze
+- trees grow from seeds and saplings, mature trees drop seeds, burnt trees resprout
+- animals per biome: sheep and ducks (meadow), lizards (desert, volcanic), penguins (tundra),
+  crabs (tropical), fish in every lake. They wander, graze, flock, swim, sleep at night, flee
+  from fire and blasts, fall when you dig under them (sheep puff up their wool and float down),
+  get singed by fire (black sheep that regrow their wool), get flung by tornadoes
+- birds (flocking, landing on trees, scattering at explosions), bats at night, butterflies,
+  fireflies, falling autumn leaves
+
+### 5. God powers (new tools)
+Sculpt (raise, Shift to lower) · Grow (paint grass, flowers and saplings) · Spawn animal ·
+Lightning · Meteor · Tornado · Earthquake · Volcano
+
+### 6. Discoveries, music, photo and walk modes
+- journal of ~30 discoveries (fulgurite, black sheep, forest fire, phoenix tree, aurora…)
+  with a hint for each one you haven't found
+- generative ambient music that follows time of day, season and weather; soft notes on
+  placing material; rain, thunder, birdsong, crickets, animal sounds
+- photo mode: time-of-day scrub, filters, vignette, letterbox, capture
+- walk mode: explore the island in first person (WASD, mouse look, jump, swim), tools still
+  work at the crosshair
+
+## Architecture additions
 
 ```
- sim worker (one thread)                                    main thread
- ───────────────────────────────────────────────────        ──────────────────────────────────
- grid: mat, fill(0..1), temp, mass(liquid), flux x/z,        terrain chunks: flat-shaded surface-nets
-       prevMat + changeTime (colour transitions), foam              meshes, vertex colours, colour lerp
- terrain   : heat, phase changes, burning, powder slump      liquid chunks: one smooth surface per chunk,
- liquids   : mass-based "virtual pipe" flow per layer               waves, depth colour, fresnel, foam
-             (levels out, waves, viscosity per liquid)       instanced: grains, rocks, droplets, puffs
- particles : falling liquid (gravity + cohesion + XSPH),     rigid chunk meshes + tree models
-             merge back into cells on landing                 interpolation: bodies lerp/slerp between the
- gas       : fire / smoke / steam particles (buoyancy,              last two ticks; particles extrapolate by v
-             swirl, fade, heat + ignite, condense)           sky / lights / post / UI / audio (kept)
- physics   : Rapier – terrain trimesh colliders per chunk,
-             grains, explosion rocks, tumbling chunks, trees;
-             settled bodies shrink while their fill is
-             deposited back into the grid
- mesher    : surface nets on fill (terrain) and on liquid
-             mass (liquids); only dirty chunks; jittered,
-             non-indexed, per-face colours + AO
+worker                                         main thread
+ climate.ts   season clock, weather, wind,       render/weather.ts  rain + snow streaks (GPU),
+              rain pooling, snowfall, freeze /                       lightning bolts, rainbow
+              thaw, evaporation, lightning       render/life.ts     animals (instanced, leg + head
+ ecology.ts   seeds, saplings, growth, grass,                        animation in the shader),
+              flowers, regrowth                                      birds, bats, butterflies,
+ creatures.ts animals (ground, swimmers, fish)                       fireflies, falling leaves
+ powers.ts    meteor, tornado, volcano, quake    render/surface.ts  per-column height map texture
+                                                                     (rain stops on the ground,
+                                                                     caustics, wet ground)
+                                                 audio/music.ts     generative music + ambience
+                                                 walk.ts            first-person mode
+                                                 ui/journal.ts      discoveries
 ```
-
-* Tick: fixed 30 Hz. Everything visible is interpolated or extrapolated per render frame.
-* A cell is "solid" for physics when `fill >= 0.5`. Brush edits change `fill` with a soft falloff
-  over several ticks, so surfaces grow and recede instead of popping.
-* Material changes record `prevMat` + `changeTime`; the terrain shader lerps the colour over
-  ~0.4 s and the worker emits a puff of particles.
 
 ## Phases / checklist
-
-### 1. Smooth terrain mesh
-- [x] `fill` field in the world, generator writes smooth fractional surfaces
-- [x] surface nets mesher (per chunk, dirty-only, in the worker), non-indexed flat triangles
-- [x] position-seeded vertex jitter, per-face colours, material blending at boundaries, AO
-- [x] soft-falloff brush for add / dig / erase / explode; raycast uses fill
-
-### 2. Low poly styling
-- [x] cohesive palette (2–3 shades per material), slope-aware grass/dirt/rock colouring
-- [x] trees (cone pines, icosphere oaks), chunky rocks, grass tufts / flowers as instanced models
-- [x] pastel sky, warm soft light, fog
-
-### 3. Liquid heightfield
-- [x] per-cell liquid mass + face fluxes (virtual pipes) with per-liquid viscosity
-- [x] density sorting (oil floats), lava crust → obsidian, lava + water → steam + obsidian, acid
-- [x] liquid surface mesh: waves, depth colour, fresnel, foam at shores and impacts, faceting
-
-### 4. Liquid particles
-- [x] water leaving a ledge turns into particles; cohesion + XSPH; landing merges into cells
-- [x] waterfall stream look, splashes + spray, foam where they land
-
-### 5. Rigid debris (Rapier)
-- [x] terrain trimesh colliders per chunk, rebuilt with remesh
-- [x] powder grains: unsupported sand/gravel/snow → bodies → settle → merge (shrink + deposit)
-- [x] explosion rocks with velocity; tumbling rigid chunks for unsupported terrain; falling trees
-
-### 6. Particle effects
-- [x] fire / smoke / steam as particles: buoyancy, swirl, eased fade; fire heats + ignites, steam condenses
-
-### 7. Interpolation & transitions
-- [x] snapshot interpolation for bodies, extrapolation for particles, eased camera
-- [x] colour lerp on material change, puffs on state changes, shrink on merge
-
-### 8. Polish
-- [x] profile (sim tick, remesh, physics, render) → steady 60 fps; scale counts down if needed
-- [x] art-director review: 10 fixes
-- [x] tests updated, README + screenshots, deploy
+- [ ] materials: ids 24–33, tables, palettes, behaviours, tests
+- [ ] biomes: parametric generator, 5 biomes, new tree models, biome UI + share link
+- [ ] climate: seasons, weather, wind, sky extras, terrain/tree seasonal look, weather UI
+- [ ] life: ecology + growth, creatures (worker + renderer), birds / insects / leaves
+- [ ] powers: sculpt, grow, spawn, lightning, meteor, tornado, quake, volcano
+- [ ] journal, music, photo mode, walk mode
+- [ ] tests (sim + browser), profile to 60 fps, screenshots, README, commit

@@ -207,6 +207,151 @@ function count(w: World, m: number) {
   check('add grows material gradually', a1 > 0 && w.fill[idx(30, 22, 30)] > a1, `fill ${a1} -> ${w.fill[idx(30, 22, 30)]}`);
 }
 
+// ───────────── v3 materials ─────────────
+/** run ticks and collect the event types the worker would have sent */
+function runEvents(w: World, sim: Simulator, n: number, seen: Record<string, number> = {}) {
+  for (let i = 0; i < n; i++) {
+    if (i % 5 === 0) syncColliders(w, sim);
+    sim.step();
+    for (const e of w.events) seen[e.t] = (seen[e.t] ?? 0) + 1;
+    w.events.length = 0;
+  }
+  return seen;
+}
+
+// 12. Fireworks: a lit pile launches rockets that burst in the sky
+{
+  const { w, sim } = fresh();
+  slab(w, 10);
+  for (let z = 60; z < 63; z++) for (let x = 60; x < 63; x++) w.place(idx(x, 11, z), M.FIREWORK);
+  const f0 = count(w, M.FIREWORK);
+  const i = idx(60, 11, 60);
+  w.temp[i] = 400; w.markHot(i); w.keepAwake(i);
+  let rockets = 0;
+  const seen: Record<string, number> = {};
+  for (let t = 0; t < 160; t++) {
+    runEvents(w, sim, 1, seen);
+    let r = 0;
+    for (let k = 0; k < sim.gas.n; k++) if (sim.gas.type[k] === 4) r++;
+    rockets = Math.max(rockets, r);
+  }
+  check('lit fireworks launch rockets that burst', rockets > 0 && (seen.firework ?? 0) >= 3 && count(w, M.FIREWORK) < f0,
+    `max rockets in flight ${rockets}, bursts ${seen.firework ?? 0}, firework cells ${f0} -> ${count(w, M.FIREWORK)}`);
+}
+
+// 13. Thermite burns white-hot and melts through metal
+{
+  const { w, sim } = fresh();
+  slab(w, 10, M.METAL, 50, 60, 50, 60);
+  for (let z = 54; z < 57; z++) for (let x = 54; x < 57; x++) w.place(idx(x, 11, z), M.THERMITE);
+  const m0 = count(w, M.METAL);
+  syncColliders(w, sim);
+  sim.ignite(idx(55, 11, 55), 55, 11, 55, M.THERMITE);
+  let hot = 0;
+  for (let t = 0; t < 400; t++) {
+    if (t % 5 === 0) syncColliders(w, sim);
+    sim.step();
+    hot = Math.max(hot, w.temp[idx(55, 11, 55)]);
+  }
+  check('thermite burns at ~2500 °C and melts metal', hot >= 2400 && count(w, M.METAL) < m0, `peak ${hot.toFixed(0)} °C, metal cells ${m0} -> ${count(w, M.METAL)}`);
+}
+
+// 14. Liquid nitrogen flash-freezes water, then boils away as cold mist
+{
+  const { w, sim } = fresh();
+  slab(w, 10);
+  walls(w, 11, 15, 40, 52, 40, 52);
+  for (let z = 41; z < 52; z++) for (let x = 41; x < 52; x++) w.place(idx(x, 11, z), M.WATER);
+  for (let z = 44; z < 49; z++) for (let x = 44; x < 49; x++) w.place(idx(x, 13, z), M.NITROGEN);
+  let frost = 0;
+  for (let t = 0; t < 200; t++) {
+    if (t % 5 === 0) syncColliders(w, sim);
+    sim.step();
+    let f = 0;
+    for (let k = 0; k < sim.gas.n; k++) if (sim.gas.type[k] === 5) f++;
+    frost = Math.max(frost, f);
+  }
+  const ice = count(w, M.ICE);
+  run(w, sim, 900);
+  check('liquid nitrogen freezes water into ice', ice > 5, `ice cells ${ice}`);
+  check('liquid nitrogen boils away into cold mist', frost > 0 && count(w, M.NITROGEN) === 0, `frost particles (max) ${frost}, nitrogen cells left ${count(w, M.NITROGEN)}`);
+}
+
+// 15. Liquid nitrogen smothers a fire
+{
+  const { w, sim } = fresh();
+  slab(w, 10);
+  for (let z = 60; z < 64; z++) for (let x = 60; x < 64; x++) w.place(idx(x, 11, z), M.WOOD);
+  syncColliders(w, sim);
+  for (let z = 60; z < 64; z++) for (let x = 60; x < 64; x++) sim.ignite(idx(x, 11, z), x, 11, z, M.WOOD);
+  run(w, sim, 10);
+  for (let z = 60; z < 64; z++) for (let x = 60; x < 64; x++) w.place(idx(x, 12, z), M.NITROGEN);
+  run(w, sim, 40);
+  let burning = 0;
+  for (let z = 60; z < 64; z++) for (let x = 60; x < 64; x++) if (w.flags[idx(x, 11, z)] & 4) burning++;
+  check('liquid nitrogen puts out burning wood', burning === 0, `${burning} of 16 cells still burning`);
+}
+
+// 16. Lava cooling in the open becomes basalt, quenched lava becomes obsidian
+{
+  const { w, sim } = fresh();
+  slab(w, 10);
+  walls(w, 11, 12, 30, 40, 30, 40);
+  for (let z = 31; z < 40; z++) for (let x = 31; x < 40; x++) { const i = idx(x, 11, z); w.place(i, M.LAVA); w.temp[i] = 760; }
+  run(w, sim, 400);
+  check('lava that cools in the open turns into basalt', count(w, M.BASALT) > 20 && count(w, M.OBSIDIAN) === 0, `basalt ${count(w, M.BASALT)}, obsidian ${count(w, M.OBSIDIAN)}`);
+}
+
+// 17. Coal burns for a long time and leaves ash; clay fires into brick
+{
+  const { w, sim } = fresh();
+  slab(w, 10);
+  for (let z = 60; z < 63; z++) for (let x = 60; x < 63; x++) w.place(idx(x, 11, z), M.COAL);
+  syncColliders(w, sim);
+  for (let z = 60; z < 63; z++) for (let x = 60; x < 63; x++) sim.ignite(idx(x, 11, z), x, 11, z, M.COAL);
+  run(w, sim, 200);
+  const still = count(w, M.COAL);
+  run(w, sim, 500);
+  check('coal burns long and hot, then leaves ash', still > 0 && count(w, M.COAL) < still && count(w, M.ASH) > 0, `coal after 200 ticks ${still}, after 700 ${count(w, M.COAL)}, ash ${count(w, M.ASH)}`);
+
+  const b = fresh();
+  slab(b.w, 10);
+  b.w.place(idx(64, 11, 64), M.CLAY);
+  b.w.temp[idx(64, 11, 64)] = 1000; b.w.markHot(idx(64, 11, 64));
+  let brick = false;
+  // held in the heat (like a kiln, or the heat tool)
+  for (let t = 0; t < 90 && !brick; t++) { const c = idx(64, 11, 64); b.w.temp[c] = Math.max(b.w.temp[c], 900); b.w.markHot(c); b.sim.step(); brick = b.w.mat[c] === M.BRICK; }
+  check('clay fires into brick in the heat', brick, `cell is ${b.w.mat[idx(64, 11, 64)]}`);
+}
+
+// 18. Ash makes bare soil grow grass back
+{
+  const { w, sim } = fresh();
+  slab(w, 10, M.DIRT, 20, 108, 20, 108);
+  for (let z = 20; z <= 108; z++) for (let x = 20; x <= 108; x++) w.set(idx(x, 11, z), M.ASH, undefined, 0, 0, 40);
+  const a0 = count(w, M.ASH);
+  run(w, sim, 300);
+  check('ash on bare dirt sinks in and grass grows back', count(w, M.GRASS) > 1000 && count(w, M.ASH) < a0, `grass ${count(w, M.GRASS)}, ash ${a0} -> ${count(w, M.ASH)}`);
+}
+
+// 19. Crystals grow in dark, damp caves (and not in the sun)
+{
+  const { w, sim } = fresh();
+  slab(w, 10);
+  slab(w, 16, M.STONE, 50, 70, 50, 70); // a roof over a dark room
+  const cave = idx(60, 11, 60), sun = idx(90, 11, 90);
+  w.place(cave, M.CRYSTAL); w.fill[cave] = 120;
+  w.place(sun, M.CRYSTAL); w.fill[sun] = 120;
+  for (let z = 56; z < 59; z++) for (let x = 56; x < 59; x++) w.place(idx(x, 11, z), M.WATER);
+  for (let z = 86; z < 89; z++) for (let x = 86; x < 89; x++) w.place(idx(x, 11, z), M.WATER);
+  const s = sim as unknown as { crystalTick(i: number, x: number, y: number, z: number): void };
+  for (let k = 0; k < 120; k++) { s.crystalTick(cave, 60, 11, 60); s.crystalTick(sun, 90, 11, 90); }
+  let caveN = 0, sunN = 0;
+  for (let z = 55; z < 66; z++) for (let x = 55; x < 66; x++) for (let y = 11; y < 16; y++) if (w.mat[idx(x, y, z)] === M.CRYSTAL) caveN++;
+  for (let z = 85; z < 96; z++) for (let x = 85; x < 96; x++) for (let y = 11; y < 16; y++) if (w.mat[idx(x, y, z)] === M.CRYSTAL) sunN++;
+  check('crystals grow in dark damp caves but not in the open', caveN > 1 && sunN === 1 && w.fill[sun] === 120, `cave crystals ${caveN}, sunlit crystals ${sunN}`);
+}
+
 // 11. The island: generation, lake stability, waterfall, trees, performance, snapshots
 {
   const w = new World();

@@ -3,6 +3,8 @@
 
 import * as THREE from 'three';
 import { M, MATERIALS, MAT_COUNT } from '../sim/materials.ts';
+
+const tmpColor = new THREE.Color();
 import { PUFF_FRAG, PUFF_VERT } from './dynamics.ts';
 
 const linColors: THREE.Color[] = [];
@@ -171,6 +173,56 @@ export class Particles {
     for (let i = 0; i < 4; i++) {
       this.sparks.spawn(x, y, z, (R() - 0.5) * 6, 3 + R() * 5, (R() - 0.5) * 6, 1.6, 0.6, 0.15, 0.9, 0.16, 0.35 + R() * 0.3, 15);
     }
+  }
+
+  /**
+   * A firework shell bursting: a sphere of coloured stars (sometimes a flat ring, sometimes a
+   * slow golden willow), a quick flash, and a few white crackles.
+   */
+  firework(x: number, y: number, z: number, color: number, size = 1) {
+    const R = Math.random;
+    const c = tmpColor.set(color);
+    const style = R();
+    const ring = style < 0.22, willow = style > 0.82;
+    const n = Math.round((willow ? 70 : 90) * Math.min(1.4, size));
+    const speed = (willow ? 7 : 10) * size;
+    // ring bursts are tilted a little so they read as rings from most angles
+    const tilt = (R() - 0.5) * 1.2;
+    for (let i = 0; i < n; i++) {
+      let dx: number, dy: number, dz: number;
+      if (ring) {
+        const a = (i / n) * Math.PI * 2;
+        dx = Math.cos(a); dy = Math.sin(a) * Math.sin(tilt); dz = Math.sin(a) * Math.cos(tilt);
+      } else {
+        const u = R() * 2 - 1, a = R() * Math.PI * 2, s = Math.sqrt(1 - u * u);
+        dx = Math.cos(a) * s; dy = u; dz = Math.sin(a) * s;
+      }
+      const sp = speed * (0.85 + R() * 0.3);
+      // saturated colours (an added white offset would wash every shell out to white)
+      const br = willow ? 1.2 : 1.35;
+      const cr = willow ? 1.0 : c.r, cg = willow ? 0.55 : c.g, cb = willow ? 0.12 : c.b;
+      this.sparks.spawn(x, y, z, dx * sp, dy * sp + 1, dz * sp, cr * br, cg * br, cb * br, 1,
+        0.55 + R() * 0.3, (willow ? 2.2 : 1.4) + R() * 0.6, willow ? 5 : 3.2);
+    }
+    // flash
+    this.sparks.spawn(x, y, z, 0, 0, 0, c.r, c.g, c.b, 0.3, 2 * size, 0.16, 0, 14 * size);
+    // late white crackles
+    for (let i = 0; i < 14; i++) {
+      const a = R() * Math.PI * 2, u = R() * 2 - 1, s = Math.sqrt(1 - u * u), sp = speed * (0.5 + R() * 0.4);
+      this.sparks.spawn(x, y, z, Math.cos(a) * s * sp, u * sp, Math.sin(a) * s * sp, 1.6, 1.5, 1.3, 1, 0.3, 0.9 + R() * 0.9, 4);
+    }
+    // a little smoke left hanging in the air
+    for (let i = 0; i < 2; i++) {
+      this.puffs.spawn(x + (R() - 0.5) * 3, y + (R() - 0.5) * 3, z + (R() - 0.5) * 3, (R() - 0.5), 0.3, (R() - 0.5),
+        0.5, 0.5, 0.53, 0.08, 1.5 + R(), 3 + R() * 2, -0.2, 0.8);
+    }
+  }
+
+  /** glittering trail behind a firework rocket */
+  rocketTrail(x: number, y: number, z: number) {
+    const R = Math.random;
+    this.sparks.spawn(x + (R() - 0.5) * 0.2, y - 0.2, z + (R() - 0.5) * 0.2, (R() - 0.5) * 1.2, -1 - R() * 2, (R() - 0.5) * 1.2,
+      2.2, 1.4, 0.55, 0.9, 0.22 + R() * 0.1, 0.35 + R() * 0.35, 6);
   }
 
   /** a soft puff for state changes (melting, freezing...) */

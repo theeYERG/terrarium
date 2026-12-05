@@ -4,3 +4,4 @@ dist
 test-results
 shots
 *.log
+tests/out

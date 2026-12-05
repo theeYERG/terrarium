@@ -5,14 +5,17 @@
 import { LAYER, SX, SY, SZ } from './constants.ts';
 import type { Liquids } from './liquids.ts';
 import { M, State, T_FLAM, T_IGNITE, T_STATE } from './materials.ts';
-import { SOLID_FILL, World } from './world.ts';
+import { F_BURNING, SOLID_FILL, World } from './world.ts';
 
-export const GAS_FIRE = 0, GAS_SMOKE = 1, GAS_STEAM = 2, GAS_SPARK = 3;
+export const GAS_FIRE = 0, GAS_SMOKE = 1, GAS_STEAM = 2, GAS_SPARK = 3, GAS_ROCKET = 4, GAS_FROST = 5;
 export const MAX_GAS = 5000;
 
 // buoyancy, drag, base life
-const BUOY = [10, 3.2, 4.5, -22];
-const DRAG = [2.2, 1.1, 1.0, 0.3];
+// rockets coast upward and slow down; frost is heavier than air and creeps along the ground
+const BUOY = [10, 3.2, 4.5, -22, -4, -1.4];
+const DRAG = [2.2, 1.1, 1.0, 0.3, 0.12, 1.6];
+/** firework colours (sRGB hex) */
+export const FIREWORK_COLORS = [0xff4d6d, 0xffd23f, 0x3ddc97, 0x4cc9f0, 0xb388ff, 0xff8fab, 0xfff1c9, 0xff9f43];
 
 export class Gas {
   w: World;
@@ -26,6 +29,7 @@ export class Gas {
   seed = new Float32Array(MAX_GAS);
   n = 0;
   fireCount = 0;
+  rockets = 0;
 
   constructor(w: World) {
     this.w = w;
@@ -51,9 +55,10 @@ export class Gas {
     this.vy[k] = vy + (t === GAS_SPARK ? 2 + r.next() * 3 : r.next() * 0.8);
     this.vz[k] = vz + (r.next() - 0.5) * 0.6;
     this.type[k] = t;
-    const base = t === GAS_FIRE ? 0.55 + r.next() * 0.6 : t === GAS_SMOKE ? 2.5 + r.next() * 2.5 : t === GAS_STEAM ? 2.2 + r.next() * 2 : 1 + r.next() * 1.5;
+    const base = t === GAS_FIRE ? 0.55 + r.next() * 0.6 : t === GAS_SMOKE ? 2.5 + r.next() * 2.5 : t === GAS_STEAM ? 2.2 + r.next() * 2
+      : t === GAS_ROCKET ? 1.1 : t === GAS_FROST ? 1.6 + r.next() * 1.6 : 1 + r.next() * 1.5;
     this.life[k] = this.max[k] = life > 0 ? life : base;
-    this.temp[k] = t === GAS_FIRE ? 800 : t === GAS_STEAM ? 110 : t === GAS_SPARK ? 700 : 60;
+    this.temp[k] = t === GAS_FIRE ? 800 : t === GAS_STEAM ? 110 : t === GAS_SPARK ? 700 : t === GAS_ROCKET ? 900 : t === GAS_FROST ? -150 : 60;
     this.seed[k] = r.next() * 100;
   }
 
@@ -70,7 +75,7 @@ export class Gas {
     const w = this.w;
     const { mat, fill, temp } = w;
     const time = w.time;
-    let fires = 0;
+    let fires = 0, rockets = 0;
     for (let k = 0; k < this.n; k++) {
       const t = this.type[k];
       this.life[k] -= dt;
@@ -80,6 +85,9 @@ export class Gas {
           this.type[k] = GAS_SMOKE;
           this.life[k] = this.max[k] = 1.6 + w.rng.next() * 1.6;
           this.temp[k] = 120;
+        } else if (t === GAS_ROCKET) {
+          this.burst(k);
+          this.removeAt(k); k--; continue;
         } else if (t === GAS_STEAM && this.liquids && w.rng.next() < 0.35) {
           this.liquids.spawnDrop(M.WATER, this.x[k], this.y[k], this.z[k], this.vx[k] * 0.3, 0, this.vz[k] * 0.3, 0.05, 40);
           this.removeAt(k); k--; continue;
@@ -88,12 +96,12 @@ export class Gas {
       const s = this.seed[k];
       // buoyancy + gentle swirl (smooth noise from sines) + drag
       this.vy[k] += BUOY[this.type[k]] * dt;
-      const sw = this.type[k] === GAS_SPARK ? 0.3 : 2.4;
+      const sw = this.type[k] === GAS_SPARK ? 0.3 : this.type[k] === GAS_ROCKET ? 1.6 : 2.4;
       this.vx[k] += Math.sin(time * 1.3 + s + this.y[k] * 0.35) * sw * dt;
       this.vz[k] += Math.cos(time * 1.1 + s * 1.7 + this.x[k] * 0.3) * sw * dt;
       const dr = Math.exp(-DRAG[this.type[k]] * dt);
       this.vx[k] *= dr; this.vz[k] *= dr;
-      if (this.type[k] !== GAS_SPARK) this.vy[k] *= dr;
+      if (this.type[k] !== GAS_SPARK && this.type[k] !== GAS_ROCKET) this.vy[k] *= dr;
       const nx = this.x[k] + this.vx[k] * dt, ny = this.y[k] + this.vy[k] * dt, nz = this.z[k] + this.vz[k] * dt;
       const cx = Math.floor(nx), cy = Math.floor(ny), cz = Math.floor(nz);
       if (cx < 0 || cz < 0 || cx >= SX || cz >= SZ || cy < 0) {
@@ -116,6 +124,11 @@ export class Gas {
           w.keepAwake(ci);
           this.removeAt(k); k--; continue;
         }
+        if (this.type[k] === GAS_ROCKET) {
+          // hit a ceiling or a cliff: bursts right there
+          this.burst(k);
+          this.removeAt(k); k--; continue;
+        }
         // slide along ceilings / walls
         this.vy[k] = Math.min(0, this.vy[k]) * -0.2;
         this.vx[k] += (w.rng.next() - 0.5) * 3;
@@ -123,7 +136,7 @@ export class Gas {
         continue;
       }
       if (st === State.LIQUID) {
-        if (this.type[k] === GAS_FIRE || this.type[k] === GAS_SPARK) {
+        if (this.type[k] === GAS_FIRE || this.type[k] === GAS_SPARK || this.type[k] === GAS_ROCKET) {
           if (m === M.WATER) { this.type[k] = GAS_STEAM; this.life[k] = this.max[k] = 1.2; this.temp[k] = 105; }
           else if (m === M.OIL) w.flags[ci] |= 4; // F_BURNING: the oil catches
         }
@@ -146,9 +159,32 @@ export class Gas {
         w.markHot(ci);
       } else if (tt === GAS_STEAM) {
         this.temp[k] += (w.ambient[cy] - this.temp[k]) * dt * 0.35;
+      } else if (tt === GAS_ROCKET) {
+        rockets++;
+      } else if (tt === GAS_FROST) {
+        // freezing mist: chills what it drifts over and smothers flames
+        const chill = 0.06;
+        temp[ci] += (-150 - temp[ci]) * chill;
+        if (cy > 0) {
+          const b = ci - LAYER;
+          temp[b] += (-150 - temp[b]) * chill * 0.7;
+          if (w.flags[b] & F_BURNING) w.flags[b] &= ~F_BURNING;
+          w.keepAwake(b);
+        }
+        w.markHot(ci);
       }
     }
     this.fireCount = fires;
+    this.rockets = rockets;
+  }
+
+  /** A rocket bursts: the main thread draws the shell; a few hot sparks fall back down. */
+  private burst(k: number) {
+    const w = this.w, r = w.rng;
+    const x = this.x[k], y = this.y[k], z = this.z[k];
+    const c = FIREWORK_COLORS[r.int(FIREWORK_COLORS.length)];
+    w.event({ t: 'firework', x, y, z, c, r: 0.8 + r.next() * 0.7 });
+    for (let s = 0; s < 3; s++) this.spawn(GAS_SPARK, x, y, z, (r.next() - 0.5) * 8, r.next() * 2, (r.next() - 0.5) * 8);
   }
 
   /** x,y,z,vx,vy,vz,type,age(0..1),seed per particle */

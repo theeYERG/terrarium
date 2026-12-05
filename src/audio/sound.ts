@@ -124,6 +124,28 @@ export class Sound {
     this.noise(0.25, 'bandpass', 1200, 1, 0.08, 0.005, 500);
   }
 
+  /** a firework rocket whistling up */
+  launch() {
+    if (!this.ok('launch', 90)) return;
+    this.tone(500 + Math.random() * 200, 0.9, 0.025, 'sine', 1900 + Math.random() * 500);
+    this.noise(0.5, 'highpass', 4000, 0.5, 0.04);
+  }
+
+  /** a shell bursting: a soft thump and a crackle */
+  firework(distance: number) {
+    if (!this.ok('firework', 70)) return;
+    const v = Math.max(0.25, 1 - distance / 420);
+    this.tone(110 + Math.random() * 30, 0.5, 0.22 * v, 'sine', 45);
+    this.noise(0.35, 'lowpass', 1400, 0.7, 0.3 * v, 0.003, 200);
+    if (this.ctx) {
+      const at = this.ctx.currentTime;
+      // a few delayed crackles
+      for (let i = 0; i < 4; i++) {
+        setTimeout(() => { if (this.ctx && this.ctx.currentTime - at < 2) this.noise(0.05, 'highpass', 3500 + Math.random() * 2000, 0.8, 0.08 * v); }, 350 + i * 90 + Math.random() * 120);
+      }
+    }
+  }
+
   click() {
     if (!this.ok('click', 30)) return;
     this.tone(1400, 0.04, 0.035, 'sine', 900);

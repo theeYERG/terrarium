@@ -11,7 +11,7 @@
 // where they land. That's what makes waterfalls and pours look like continuous streams.
 
 import { CHUNKS, CS, CX, CZ, LAYER, SX, SY, SZ, VOLUME } from './constants.ts';
-import { M, State, T_DENSITY, T_FLAM, T_IGNITE, T_STATE } from './materials.ts';
+import { M, MAT_TABLE, State, T_DENSITY, T_FLAM, T_IGNITE, T_STATE } from './materials.ts';
 import { F_BURNING, F_SOURCE, SOLID_FILL, World } from './world.ts';
 
 // gain, momentum kept per tick, minimum head difference before anything moves
@@ -20,12 +20,13 @@ const FLOW: Record<number, [number, number, number]> = {
   [M.ACID]: [0.22, 0.86, 0.006],
   [M.OIL]: [0.13, 0.82, 0.02],
   [M.LAVA]: [0.035, 0.5, 0.11],
+  [M.NITROGEN]: [0.26, 0.9, 0.004],
 };
-const GAIN = new Float32Array(32), KEEP = new Float32Array(32), MINH = new Float32Array(32);
+const GAIN = new Float32Array(MAT_TABLE), KEEP = new Float32Array(MAT_TABLE), MINH = new Float32Array(MAT_TABLE);
 // a liquid only creeps onto dry ground while its puddle is at least this deep (surface tension);
 // without this a small spill would spread into an endless film and vanish
-const SPREAD: Record<number, number> = { [M.WATER]: 0.09, [M.ACID]: 0.09, [M.OIL]: 0.12, [M.LAVA]: 0.3 };
-const MIN_SPREAD = new Float32Array(32);
+const SPREAD: Record<number, number> = { [M.WATER]: 0.09, [M.ACID]: 0.09, [M.OIL]: 0.12, [M.LAVA]: 0.3, [M.NITROGEN]: 0.05 };
+const MIN_SPREAD = new Float32Array(MAT_TABLE);
 for (const k of Object.keys(SPREAD)) MIN_SPREAD[+k] = SPREAD[+k];
 for (const k of Object.keys(FLOW)) { const m = +k; GAIN[m] = FLOW[m][0]; KEEP[m] = FLOW[m][1]; MINH[m] = FLOW[m][2]; }
 
@@ -36,6 +37,7 @@ const GRAVITY = 30;
 export interface LiquidHooks {
   steam(x: number, y: number, z: number, n: number): void;
   smoke(x: number, y: number, z: number): void;
+  frost(x: number, y: number, z: number): void;
 }
 
 export class Liquids {
@@ -190,7 +192,7 @@ export class Liquids {
         const nm = mat[n];
         const st = T_STATE[nm];
         if ((st === State.SOLID || st === State.POWDER) && nm !== M.GLASS) {
-          const resist = nm === M.OBSIDIAN ? 0.85 : nm === M.METAL ? 0.7 : nm === M.STONE ? 0.4 : 0;
+          const resist = nm === M.OBSIDIAN ? 0.85 : nm === M.CRYSTAL ? 0.9 : nm === M.METAL ? 0.7 : nm === M.BRICK || nm === M.BASALT ? 0.5 : nm === M.STONE ? 0.4 : 0;
           if (rng.next() < 0.5 * (1 - resist)) {
             w.setFill(n, w.fill[n] - 22);
             mass[i] -= 0.02;
@@ -215,10 +217,51 @@ export class Liquids {
           this.hooks.steam(x + 0.5, y + 0.8, z + 0.5, 1);
         }
       }
+    } else if (L === M.NITROGEN) {
+      return this.nitrogen(i, x, y, z);
     } else if (L === M.OIL && (w.flags[i] & F_BURNING)) {
       mass[i] -= 0.006;
       if (mass[i] < 0.012) { w.set(i, M.AIR); return true; }
     }
+    return false;
+  }
+
+  /** Liquid nitrogen: chills everything it touches, flash-freezes water, quenches lava,
+   *  smothers fire, and slowly boils away. Returns true if the cell is gone. */
+  private nitrogen(i: number, x: number, y: number, z: number): boolean {
+    const w = this.w;
+    const { mat, mass, temp } = w;
+    const rng = w.rng;
+    mass[i] -= 0.003;
+    if (rng.next() < 0.08) this.hooks.frost(x + rng.next(), y + 0.9, z + rng.next());
+    for (let k = 0; k < 6; k++) {
+      const n = nb(i, x, y, z, k);
+      if (n < 0) continue;
+      const nm = mat[n];
+      if (nm === M.NITROGEN) continue;
+      // draw heat out of the neighbour; the heat it takes boils the nitrogen off
+      // (fast on warm ground, slowly once everything around it is frozen)
+      const dT = (temp[n] + 196) * 0.2;
+      temp[n] -= dT;
+      mass[i] -= dT * 0.00008;
+      w.markHot(n);
+      if (nm === M.WATER) {
+        if (rng.next() < 0.18) {
+          w.set(n, M.ICE, -60, 0, 0, Math.max(40, Math.min(255, Math.round(mass[n] * 255))));
+          if (rng.next() < 0.3) w.event({ t: 'puff', x: (n & 127) + 0.5, y: (n >> 14) + 0.8, z: ((n >> 7) & 127) + 0.5, c: 0xe6f7ff });
+        }
+      } else if (nm === M.LAVA) {
+        w.set(n, M.OBSIDIAN, 200, 0, 0, Math.max(60, Math.min(255, Math.round(mass[n] * 255))));
+        w.newSolids.push(n);
+        mass[i] -= 0.12;
+        this.hooks.steam(x + 0.5, y + 0.8, z + 0.5, 2);
+        if (this.sizzleCooldown === 0) { w.event({ t: 'sizzle', x: x + 0.5, y: y + 1, z: z + 0.5 }); this.sizzleCooldown = 3; }
+      } else if (w.flags[n] & F_BURNING) {
+        w.flags[n] &= ~F_BURNING;
+        mass[i] -= 0.02;
+      }
+    }
+    if (mass[i] < 0.012) { w.set(i, M.AIR, -120); return true; }
     return false;
   }
 
@@ -347,7 +390,7 @@ export class Liquids {
       const mm = w.mat[i];
       if (mm === L) { w.mass[i] += m; w.wakeLiquid(i); return true; }
       if (mm === M.AIR || T_STATE[mm] === State.GAS) { w.set(i, L, t, 0, 0, m); return true; }
-      if (T_STATE[mm] === State.LIQUID && L === M.LAVA && mm === M.WATER) {
+      if (T_STATE[mm] === State.LIQUID && L === M.LAVA && (mm === M.WATER || mm === M.NITROGEN)) {
         // lava drop into water: hiss, and a lump of obsidian forms
         w.mass[i] -= Math.min(w.mass[i], 0.25);
         this.hooks.steam(x + 0.5, yy + 1, z + 0.5, 2);
@@ -431,7 +474,7 @@ export class Liquids {
             // land in the last free cell we were in (or in the pool itself)
             const lx = Math.floor(px[k]), ly = Math.floor(py[k]), lz = Math.floor(pz[k]);
             if (pool && m === L) { w.mass[ci] += this.pm[k]; w.wakeLiquid(ci); w.foam[ci] = Math.min(255, w.foam[ci] + speed * 12); }
-            else if (pool && L === M.LAVA && m === M.WATER) this.deposit(cx, cy, cz, L, this.pm[k], this.ptemp[k]);
+            else if (pool && L === M.LAVA && (m === M.WATER || m === M.NITROGEN)) this.deposit(cx, cy, cz, L, this.pm[k], this.ptemp[k]);
             else this.deposit(lx, Math.max(0, ly), lz, L, this.pm[k], this.ptemp[k]);
             if (speed > 9 && w.rng.next() < 0.08) w.event({ t: 'splash', x: nx, y: ny + 0.6, z: nz, r: Math.min(3, speed / 12) });
             landed = true;

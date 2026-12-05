@@ -35,8 +35,20 @@ export const M = {
   METAL: 21,
   SPRING: 22,
   EMBER: 23,
+  SEED: 24,
+  ASH: 25,
+  CLAY: 26,
+  BRICK: 27,
+  COAL: 28,
+  THERMITE: 29,
+  FIREWORK: 30,
+  NITROGEN: 31,
+  BASALT: 32,
+  CRYSTAL: 33,
 } as const;
-export const MAT_COUNT = 24;
+export const MAT_COUNT = 34;
+/** lookup tables are sized generously so a stray id can never read past the end */
+export const MAT_TABLE = 64;
 
 export interface Material {
   id: number;
@@ -158,31 +170,60 @@ export const MATERIALS: Material[] = [
   mat({ id: M.GUNPOWDER, name: 'Gunpowder', desc: 'Explodes when it gets hot. Chain reactions!', state: State.POWDER,
     density: 1700, color: 0x3c3c42, color2: 0x55555c, variation: 0.25, conductivity: 0.06, flammability: 1, ignite: 180,
     diag: 0.9, slide: 0.15, hardness: 0.05 }),
-  mat({ id: M.METAL, name: 'Metal', desc: 'Conducts heat fast and glows when hot.', state: State.SOLID,
+  mat({ id: M.METAL, name: 'Metal', desc: 'Conducts heat fast, glows when hot, melts around 1500 °C.', state: State.SOLID,
     density: 7800, color: 0xaeb4bd, color2: 0x8d949e, variation: 0.04, conductivity: 0.45, relax: 0.0008,
-    structural: true, hardness: 0.85, acidResist: 0.7 }),
+    meltPoint: 1500, meltTo: M.LAVA, structural: true, hardness: 0.85, acidResist: 0.7 }),
   mat({ id: M.SPRING, name: 'Spring', desc: 'A mossy rock that endlessly bubbles out fresh water.', state: State.SOLID,
     density: 2600, color: 0x4f7f8f, color2: 0x6fb2c2, variation: 0.1, conductivity: 0.05, structural: true, hardness: 0.6 }),
   mat({ id: M.EMBER, name: 'Ember', desc: 'A glowing spark that falls and lights fuel.', state: State.POWDER,
     density: 400, color: 0xff7a1a, color2: 0xffc04a, emissive: 0.9, conductivity: 0.2, relax: 0, defaultTemp: 700,
     diag: 1, slide: 0.5, life: [30, 80] }),
+  mat({ id: M.SEED, name: 'Seeds', desc: 'Sow them on soil. With light and a little water they sprout into saplings.', state: State.POWDER,
+    density: 600, color: 0xb39a5c, color2: 0x86b04e, variation: 0.2, conductivity: 0.04, flammability: 0.25, ignite: 260,
+    burnTime: 20, diag: 0.7, slide: 0.2, hardness: 0.05 }),
+  mat({ id: M.ASH, name: 'Ash', desc: 'What fires leave behind. Feeds new grass and seedlings; rain washes it away.', state: State.POWDER,
+    density: 450, color: 0xa3a3a8, color2: 0x8c8c92, variation: 0.1, conductivity: 0.03, diag: 0.45, slide: 0.1, hardness: 0.02 }),
+  mat({ id: M.CLAY, name: 'Clay', desc: 'Soft, sticky earth that holds any shape. Fire it above 700 °C (a campfire will do) and it becomes brick.', state: State.SOLID,
+    density: 1750, color: 0xa9785d, color2: 0xb98a6e, variation: 0.08, conductivity: 0.05, meltPoint: 700, meltTo: M.BRICK,
+    structural: true, hardness: 0.3, acidResist: 0.2 }),
+  mat({ id: M.BRICK, name: 'Brick', desc: 'Fired clay. A strong, heat-proof building block.', state: State.SOLID,
+    density: 1900, color: 0xb0563d, color2: 0xc4664a, variation: 0.1, conductivity: 0.04, meltPoint: 1700, meltTo: M.LAVA,
+    structural: true, hardness: 0.7, acidResist: 0.5 }),
+  mat({ id: M.COAL, name: 'Coal', desc: 'Hard to light, but once it catches it glows and burns long and hot.', state: State.POWDER,
+    density: 1350, color: 0x2e2e34, color2: 0x45454c, variation: 0.15, conductivity: 0.08, flammability: 0.12, ignite: 380,
+    burnTime: 600, diag: 0.75, slide: 0.1, hardness: 0.25 }),
+  mat({ id: M.THERMITE, name: 'Thermite', desc: 'Needs a lot of heat to start, then burns at 2500 °C and melts through metal and stone.', state: State.POWDER,
+    density: 2200, color: 0x8a4f3a, color2: 0x9c5a43, variation: 0.12, conductivity: 0.06, flammability: 1, ignite: 650,
+    diag: 0.85, slide: 0.15, hardness: 0.1 }),
+  mat({ id: M.FIREWORK, name: 'Fireworks', desc: 'Light them and each one shoots up and bursts into coloured sparks. Best at night.', state: State.POWDER,
+    density: 900, color: 0xd8434f, color2: 0xf2c84b, variation: 0.25, conductivity: 0.05, flammability: 1, ignite: 200,
+    diag: 0.15, slide: 0, hardness: 0.05 }),
+  mat({ id: M.NITROGEN, name: 'Liquid nitrogen', desc: 'At -196 °C it boils away into cold mist and flash-freezes water, fire and lava.', state: State.LIQUID,
+    density: 808, color: 0xdff4ff, color2: 0xc8ecff, variation: 0.02, alpha: 0.55, conductivity: 0.3, relax: 0, defaultTemp: -196,
+    dispersion: 5 }),
+  mat({ id: M.BASALT, name: 'Basalt', desc: 'Dark volcanic rock: lava that cooled on land. Hard and heavy.', state: State.SOLID,
+    density: 2900, color: 0x4b4b52, color2: 0x5a5a62, variation: 0.1, conductivity: 0.06, meltPoint: 1150, meltTo: M.LAVA,
+    structural: true, hardness: 0.75, acidResist: 0.5 }),
+  mat({ id: M.CRYSTAL, name: 'Crystal', desc: 'Glows softly. Grows slowly where water drips on it in the dark.', state: State.SOLID,
+    density: 2650, color: 0xa98af0, color2: 0x86d6f2, variation: 0.1, emissive: 0.5, conductivity: 0.05, meltPoint: 1600,
+    meltTo: M.LAVA, structural: true, hardness: 0.6, acidResist: 0.9 }),
 ];
 
 // Fast lookup tables used in the hot loops of the simulation.
-export const T_STATE = new Uint8Array(MAT_COUNT);
-export const T_DENSITY = new Float32Array(MAT_COUNT);
-export const T_COND = new Float32Array(MAT_COUNT);
-export const T_RELAX = new Float32Array(MAT_COUNT);
-export const T_MELT = new Float32Array(MAT_COUNT);
-export const T_MELT_TO = new Uint8Array(MAT_COUNT);
-export const T_FREEZE = new Float32Array(MAT_COUNT);
-export const T_FREEZE_TO = new Uint8Array(MAT_COUNT);
-export const T_FLAM = new Float32Array(MAT_COUNT);
-export const T_IGNITE = new Float32Array(MAT_COUNT);
-export const T_STRUCT = new Uint8Array(MAT_COUNT);
-export const T_OPAQUE = new Uint8Array(MAT_COUNT); // meshed in the opaque pass, occludes AO
-export const T_TRANSLUCENT = new Uint8Array(MAT_COUNT);
-export const T_MOVABLE = new Uint8Array(MAT_COUNT); // empty or gas: things can move into it
+export const T_STATE = new Uint8Array(MAT_TABLE);
+export const T_DENSITY = new Float32Array(MAT_TABLE);
+export const T_COND = new Float32Array(MAT_TABLE);
+export const T_RELAX = new Float32Array(MAT_TABLE);
+export const T_MELT = new Float32Array(MAT_TABLE);
+export const T_MELT_TO = new Uint8Array(MAT_TABLE);
+export const T_FREEZE = new Float32Array(MAT_TABLE);
+export const T_FREEZE_TO = new Uint8Array(MAT_TABLE);
+export const T_FLAM = new Float32Array(MAT_TABLE);
+export const T_IGNITE = new Float32Array(MAT_TABLE);
+export const T_STRUCT = new Uint8Array(MAT_TABLE);
+export const T_OPAQUE = new Uint8Array(MAT_TABLE); // meshed in the opaque pass, occludes AO
+export const T_TRANSLUCENT = new Uint8Array(MAT_TABLE);
+export const T_MOVABLE = new Uint8Array(MAT_TABLE); // empty or gas: things can move into it
 
 for (const m of MATERIALS) {
   T_STATE[m.id] = m.state;
@@ -205,7 +246,8 @@ for (const m of MATERIALS) {
 /** Materials offered in the palette, in shortcut order (keys 1-9 then the rest). */
 export const PALETTE: number[] = [
   M.SAND, M.WATER, M.DIRT, M.STONE, M.LAVA, M.OIL, M.WOOD, M.GUNPOWDER, M.ACID,
-  M.GRASS, M.GRAVEL, M.SNOW, M.ICE, M.LEAVES, M.GLASS, M.METAL, M.OBSIDIAN, M.MUD,
+  M.SEED, M.FIREWORK, M.THERMITE, M.NITROGEN, M.CLAY, M.COAL, M.CRYSTAL,
+  M.GRASS, M.GRAVEL, M.SNOW, M.ICE, M.LEAVES, M.GLASS, M.METAL, M.OBSIDIAN, M.BASALT, M.BRICK, M.MUD, M.ASH,
   M.FIRE, M.STEAM, M.SMOKE, M.SPRING,
 ];
 

@@ -265,7 +265,10 @@ worker.onmessage = (ev: MessageEvent<ToMain>) => {
 };
 
 let boomBudget = 0;
+/** how many of each event arrived (read by the browser tests) */
+const eventCounts: Record<string, number> = {};
 function handleEvent(e: { t: string; x: number; y: number; z: number; r?: number; c?: number }) {
+  eventCounts[e.t] = (eventCounts[e.t] ?? 0) + 1;
   const d = rig.camera.position.distanceTo(new THREE.Vector3(e.x, e.y, e.z));
   if (e.t === 'boom') {
     const r = e.r ?? 3;
@@ -283,6 +286,25 @@ function handleEvent(e: { t: string; x: number; y: number; z: number; r?: number
     sound.splash();
   } else if (e.t === 'puff') {
     particles.puff(e.x, e.y, e.z, e.c ?? 0xffffff);
+  } else if (e.t === 'firework') {
+    particles.firework(e.x, e.y, e.z, e.c ?? 0xffd23f, e.r ?? 1);
+    sound.firework(d);
+  } else if (e.t === 'launch') {
+    sound.launch();
+  }
+}
+
+let trailAcc = 0;
+/** sparkling trails behind firework rockets */
+function rocketTrails(dt: number, since: number) {
+  const d = gas.data;
+  trailAcc += dt * 60;
+  const steps = Math.floor(trailAcc);
+  trailAcc -= steps;
+  if (steps === 0) return;
+  for (let o = 0; o < d.length; o += 9) {
+    if (d[o + 6] !== 4) continue;
+    for (let s = 0; s < steps; s++) particles.rocketTrail(d[o] + d[o + 3] * since, d[o + 1] + d[o + 4] * since, d[o + 2] + d[o + 5] * since);
   }
 }
 
@@ -381,6 +403,7 @@ function frame() {
   trees.update(dt, elapsed, bodies.treePose);
   decor.update(dt);
   mistFromDrops(dt, night);
+  rocketTrails(dt, since);
   particles.update(dt);
   sound.setFire(stats.fire);
   sound.setDay(sky.dayFactor);
@@ -493,6 +516,7 @@ function base64ToBytes(s: string): Uint8Array {
     rig.controls.update();
   },
   get undoDepth() { return undoDepth; },
+  eventCounts,
   start: () => enterBtn.click(),
   apply: (a: ToolApply) => { send({ t: 'tool', a }); },
 };

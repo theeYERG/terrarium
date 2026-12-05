@@ -5,7 +5,7 @@
 
 import * as THREE from 'three';
 import { CHUNKS, CS, CX, CZ, LAYER, SX, VOLUME } from '../sim/constants.ts';
-import { M } from '../sim/materials.ts';
+import { State, T_STATE } from '../sim/materials.ts';
 import type { ChunkMesh, LiquidBuffers, TerrainBuffers } from '../sim/mesher.ts';
 
 export const terrainUniforms = {
@@ -19,12 +19,14 @@ function makeTerrainMaterial() {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uSimTime = terrainUniforms.uSimTime;
     sh.uniforms.uTime = terrainUniforms.uTime;
+    sh.uniforms.uNight = terrainUniforms.uNight;
     sh.vertexShader = /* glsl */ `
       attribute vec3 aCol0;
       attribute float aChange;
       attribute vec4 aAux;
       uniform float uSimTime;
       varying float vGlow;
+      varying float vMat;
       vec3 s2l(vec3 c) { return pow(c, vec3(2.2)); }
     ` + sh.vertexShader.replace('#include <color_vertex>', /* glsl */ `
       #include <color_vertex>
@@ -34,13 +36,21 @@ function makeTerrainMaterial() {
         tt = tt * tt * (3.0 - 2.0 * tt);
         vColor.rgb = mix(s2l(aCol0), s2l(color.rgb), tt);
         vGlow = aAux.x / 255.0;
+        vMat = aAux.y;
       }
     `);
     sh.fragmentShader = /* glsl */ `
       varying float vGlow;
+      varying float vMat;
       uniform float uTime;
+      uniform float uNight;
     ` + sh.fragmentShader.replace('#include <emissivemap_fragment>', /* glsl */ `
       #include <emissivemap_fragment>
+      if (abs(vMat - 33.0) < 0.5) {
+        // crystals: a soft inner glow that pulses slowly and shines at night
+        float pulse = 0.8 + 0.2 * sin(uTime * 1.3 + vColor.r * 20.0);
+        totalEmissiveRadiance += vColor.rgb * (0.25 + 1.1 * uNight) * pulse;
+      }
       if (vGlow > 0.0) {
         vec3 bb = mix(vec3(0.7, 0.05, 0.0), vec3(1.0, 0.45, 0.08), smoothstep(0.0, 0.6, vGlow));
         bb = mix(bb, vec3(1.0, 0.85, 0.55), smoothstep(0.6, 1.0, vGlow));
@@ -103,7 +113,11 @@ function makeLiquidMaterial() {
         } else if (lt > 6.5 && lt < 7.5) {     // oil
           col = mix(vec3(0.06, 0.035, 0.015), vec3(0.015, 0.008, 0.004), smoothstep(0.0, 0.5, depth));
           alpha = 0.9;
-        } else if (lt > 15.5) {                 // acid
+        } else if (lt > 30.5 && lt < 31.5) {   // liquid nitrogen: pale, clear, a little frosty
+          col = mix(vec3(0.78, 0.9, 0.98), vec3(0.55, 0.75, 0.92), smoothstep(0.0, 0.6, depth));
+          col += vn(vWPos.xz * 3.0 + uTime * 2.0) * 0.08;
+          alpha = 0.5;
+        } else if (lt > 15.5 && lt < 16.5) {   // acid
           col = mix(vec3(0.45, 0.95, 0.1), vec3(0.1, 0.45, 0.02), smoothstep(0.0, 0.6, depth));
           alpha = 0.78;
         } else {                                // water
@@ -127,7 +141,7 @@ function makeLiquidMaterial() {
           float n2 = vn(vWPos.xz * 0.6 + vec2(uTime * 0.12, -uTime * 0.08));
           float glow = smoothstep(0.2, 0.9, vLiq.w + n2 * 0.3);
           totalEmissiveRadiance += vec3(1.0, 0.35, 0.06) * glow * 3.2;
-        } else if (vLiq.x > 15.5) {
+        } else if (vLiq.x > 15.5 && vLiq.x < 16.5) {
           totalEmissiveRadiance += vec3(0.2, 0.5, 0.05) * 0.4;
         }
       `);
@@ -244,8 +258,8 @@ export class TerrainManager {
 
   /** Is there solid terrain (at least half full) in this cell? */
   solidAt(x: number, y: number, z: number): boolean {
-    const m = this.matAt(x, y, z);
-    if (m === M.AIR || m === M.WATER || m === M.OIL || m === M.LAVA || m === M.ACID) return false;
+    const st = T_STATE[this.matAt(x, y, z)];
+    if (st !== State.SOLID && st !== State.POWDER) return false;
     return this.fillAt(x, y, z) >= 128;
   }
 }
