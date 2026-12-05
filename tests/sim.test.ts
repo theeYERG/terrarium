@@ -11,7 +11,7 @@ import { initPhysics } from '../src/sim/physics.ts';
 import { Simulator } from '../src/sim/simulate.ts';
 import { decodeWorld, encodeWorld } from '../src/sim/snapshot.ts';
 import { applyTool } from '../src/sim/tools.ts';
-import { TREE_BURNING, TREE_BURNT, TREE_FALLEN } from '../src/sim/trees.ts';
+import { TREE_BURNING, TREE_BURNT, TREE_FALLEN, TREE_GONE } from '../src/sim/trees.ts';
 import { World } from '../src/sim/world.ts';
 
 await initPhysics();
@@ -379,7 +379,7 @@ function runEvents(w: World, sim: Simulator, n: number, seen: Record<string, num
   const extra = decodeWorld(w2, enc);
   let same = extra !== null;
   for (let i = 0; i < VOLUME && same; i++) if (w.mat[i] !== w2.mat[i] || w.fill[i] !== w2.fill[i]) same = false;
-  check('snapshot round-trips materials, fill and trees', same && JSON.parse(extra!).trees.length === isl.trees.length, `${(enc.length / 1024).toFixed(0)} KB`);
+  check('snapshot round-trips materials, fill and trees', same && JSON.parse(extra!).trees.length === sim.trees.list.length, `${(enc.length / 1024).toFixed(0)} KB`);
   // blast next to a tree: rocks fly, the tree topples
   const tr = sim.trees.list[0];
   sim.explode(tr.x + 2, tr.y + 1, tr.z, 5);
@@ -558,6 +558,74 @@ function runEvents(w: World, sim: Simulator, n: number, seen: Record<string, num
   };
   const sun = puddle(WX_CLEAR), rain = puddle(WX_RAIN);
   check('the desert sun dries a puddle up (but not while it rains)', sun < 0.2 && rain > 2, `left after 43 s: sunny ${sun.toFixed(2)}, rainy ${rain.toFixed(2)}`);
+}
+
+// 22. Life: seeds sprout into saplings that grow up, grown trees spread, burnt snags crumble away
+{
+  // seeds sown on a summer meadow each sprout into a sapling, and the saplings grow into trees
+  const { w, sim } = fresh();
+  slab(w, 10, M.GRASS);
+  sim.climate.enabled = true;
+  sim.climate.set({ weather: WX_CLEAR, season: 1 });
+  const spots = [[40, 40], [52, 40], [64, 40], [40, 56], [52, 56], [64, 56]];
+  for (const [x, z] of spots) w.set(idx(x, 11, z), M.SEED, w.ambient[11], 0, 0, 200);
+  let first = -1, k = 0;
+  for (; k < 6000 && sim.trees.list.length < spots.length; k++) {
+    if (k % 5 === 0) syncColliders(w, sim);
+    sim.step();
+    if (first < 0 && sim.trees.list.length) first = k;
+  }
+  const sprouted = sim.trees.list.length;
+  const small = sim.trees.list[sprouted - 1]?.growth ?? 1;
+  run(w, sim, 2400);
+  const grown = sim.trees.list.filter((t) => t.growth >= 1).length;
+  check('seeds on a meadow sprout into saplings that grow into trees', sprouted === spots.length && small < 0.2 && count(w, M.SEED) === 0 && grown >= spots.length,
+    `${sprouted}/${spots.length} sprouted between ${(first / 30).toFixed(0)} and ${(k / 30).toFixed(0)} s, the last one at ${(small * 100).toFixed(0)}% size; ${grown} full grown 80 s later`);
+}
+{
+  // seeds need soil and water: on dry dirt they wait for rain, on bare stone nothing ever grows
+  const { w, sim } = fresh();
+  slab(w, 10, M.DIRT);
+  for (let z = 30; z <= 40; z++) for (let x = 30; x <= 40; x++) w.mat[idx(x, 10, z)] = M.STONE;
+  sim.climate.enabled = true;
+  sim.climate.set({ weather: WX_CLEAR, season: 1 });
+  for (const [x, z] of [[60, 60], [70, 60], [60, 70], [70, 70], [33, 33], [37, 37]]) w.set(idx(x, 11, z), M.SEED, w.ambient[11], 0, 0, 200);
+  run(w, sim, 3000);
+  const dry = sim.trees.list.length;
+  sim.climate.set({ weather: WX_RAIN });
+  run(w, sim, 6000);
+  const onStone = sim.trees.list.filter((t) => t.x < 45).length;
+  check('seeds need water and soil: dry dirt waits for rain, bare stone grows nothing', dry === 0 && sim.trees.list.length >= 3 && onStone === 0,
+    `dry spell: ${dry} sprouted; after the rain: ${sim.trees.list.length - onStone} on dirt, ${onStone} on stone`);
+}
+{
+  // a grown oak alone on a meadow drops seeds around itself: the wood creeps outward
+  const { w, sim } = fresh();
+  slab(w, 10, M.GRASS);
+  sim.climate.enabled = true;
+  sim.climate.set({ weather: WX_CLEAR, season: 1 });
+  sim.trees.set([{ id: 1, x: 64.5, y: 10.85, z: 64.5, h: 7, kind: 0, seed: 5 }]);
+  run(w, sim, 2700);
+  const kids = sim.trees.list.filter((t) => t.id !== 1);
+  const far = Math.max(0, ...kids.map((t) => Math.hypot(t.x - 64.5, t.z - 64.5)));
+  check('a grown tree spreads saplings around itself', kids.length >= 2 && far < 10 && kids.every((t) => t.kind === 0),
+    `${kids.length} saplings in 90 s, the farthest ${far.toFixed(1)} blocks away`);
+}
+{
+  // a burnt snag crumbles after a couple of minutes, which makes room for new trees
+  const { w, sim } = fresh();
+  slab(w, 10, M.GRASS);
+  sim.climate.enabled = true;
+  sim.climate.set({ weather: WX_CLEAR, season: 1 });
+  sim.trees.set([{ id: 1, x: 64.5, y: 10.85, z: 64.5, h: 7, kind: 0, seed: 0 }]);
+  const t = sim.trees.list[0];
+  t.state = TREE_BURNT;
+  t.burn = 1;
+  run(w, sim, 30 * 90);
+  const standing = t.state === TREE_BURNT;
+  run(w, sim, 30 * 25);
+  const snag = sim.trees.list.find((s) => s.id === 1);
+  check('burnt snags crumble away after a while', standing && (!snag || snag.state === TREE_GONE), `still standing after 90 s: ${standing}; after 115 s: ${snag ? 'state ' + snag.state : 'gone from the list'}`);
 }
 
 console.log(failed ? `\n${failed} test(s) failed` : '\nAll simulation tests passed');

@@ -9,6 +9,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { DecorSpec } from '../sim/generate.ts';
 import { M, State, T_STATE } from '../sim/materials.ts';
 import { mulberry32 } from '../sim/noise.ts';
+import { TREE_STRIDE } from '../sim/protocol.ts';
 import type { TerrainManager } from './terrain.ts';
 import { seasonal, type LeafUniforms } from './weather.ts';
 
@@ -208,6 +209,9 @@ interface TreeView {
   seasonScale: number;
   autumn: THREE.Color;
   blossom: THREE.Color | null;
+  /** how grown it is (0 sapling .. 1), eased toward what the worker says */
+  growth: number;
+  growthWant: number;
 }
 
 export class TreeRenderer {
@@ -253,7 +257,7 @@ export class TreeRenderer {
     group.position.set(x, y, z);
     group.rotation.y = rnd() * Math.PI * 2;
     this.group.add(group);
-    return { id, group, crown, trunk, crownMat, trunkMat, seed, kind, h, base: new THREE.Vector3(x, y, z), state: 0, burn: 0, onFire: false, vanish: 0, leaf, seasonScale: 1, autumn, blossom };
+    return { id, group, crown, trunk, crownMat, trunkMat, seed, kind, h, base: new THREE.Vector3(x, y, z), state: 0, burn: 0, onFire: false, vanish: 0, leaf, seasonScale: 1, autumn, blossom, growth: 1, growthWant: 1 };
   }
 
   /** the v2 trees: oak (0), pine (1) and round (2) */
@@ -302,14 +306,16 @@ export class TreeRenderer {
   /** id, state, burn, onFire, x, y, z, kind, h, seed per tree */
   set(data: Float32Array) {
     const seen = new Set<number>();
-    for (let o = 0; o < data.length; o += 10) {
+    for (let o = 0; o + TREE_STRIDE <= data.length; o += TREE_STRIDE) {
       const id = data[o];
       seen.add(id);
       let t = this.trees.get(id);
       if (!t) {
         t = this.build(id, data[o + 7], data[o + 8], data[o + 9], data[o + 4], data[o + 5], data[o + 6]);
         this.trees.set(id, t);
+        t.growth = data[o + 10];
       }
+      t.growthWant = data[o + 10];
       t.state = data[o + 1];
       t.burn = data[o + 2];
       t.onFire = data[o + 3] > 0.5;
@@ -341,7 +347,7 @@ export class TreeRenderer {
     for (const t of this.trees.values()) {
       if (t.state === TREE_GONE) {
         t.vanish = Math.min(1, t.vanish + dt * 2);
-        t.group.scale.setScalar(Math.max(0.001, 1 - t.vanish));
+        t.group.scale.setScalar(Math.max(0.001, (1 - t.vanish) * (0.18 + 0.82 * t.growth)));
         t.group.visible = t.vanish < 1;
         continue;
       }
@@ -363,6 +369,9 @@ export class TreeRenderer {
         t.trunk.rotation.set(lz * k * 0.6, 0, -lx * k * 0.6);
         t.crown.rotation.set(s + lz * k, 0, s * 0.7 - lx * k);
       }
+      // saplings grow up
+      t.growth += (t.growthWant - t.growth) * Math.min(1, dt * 2);
+      t.group.scale.setScalar(0.18 + 0.82 * t.growth);
       // charring: colours fade toward charcoal, the crown shrinks away as it burns
       const b = t.burn;
       t.crownMat.color.setRGB(1, 1, 1).lerp(char, Math.min(1, b * 1.6));
@@ -470,6 +479,16 @@ export class DecorRenderer {
     this.baseFill = new Int16Array(specs.length).fill(-1);
     this.baseAbove = new Int16Array(specs.length).fill(-1);
     this.dirty = true;
+  }
+
+  /** where the living decorations of one kind are (x, y, z, ...): 2 for flowers */
+  spots(kind: number): number[] {
+    const out: number[] = [];
+    for (let k = 0; k < this.specs.length; k++) {
+      const s = this.specs[k];
+      if (s.k === kind && this.alive[k]) out.push(s.x, s.y, s.z);
+    }
+    return out;
   }
 
   update(dt: number) {

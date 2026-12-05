@@ -5,6 +5,9 @@ import type { ChunkMesh } from './mesher.ts';
 import type { ChunkSpawn } from './physics.ts';
 import type { SimEvent } from './world.ts';
 
+/** floats per tree in the frame message: id, state, burn, onFire, x, y, z, kind, h, seed, growth */
+export const TREE_STRIDE = 11;
+
 export type ToolName = 'add' | 'erase' | 'dig' | 'heat' | 'cool' | 'explode' | 'pour' | 'inspect';
 
 export interface ToolApply {

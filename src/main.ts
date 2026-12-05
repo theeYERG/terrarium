@@ -6,6 +6,7 @@ import { Sound } from './audio/sound.ts';
 import { CameraRig } from './camera.ts';
 import { brushRadius, ToolInput, type ToolState } from './input.ts';
 import { BrushPreview } from './render/brush.ts';
+import { Creatures } from './render/creatures.ts';
 import { BodyRenderer, DropRenderer, GasRenderer, TickClock } from './render/dynamics.ts';
 import { GlowLights, Particles } from './render/effects.ts';
 import { DecorRenderer, TreeRenderer } from './render/flora.ts';
@@ -54,6 +55,17 @@ const decor = new DecorRenderer(scene, chunks);
 const glow = new GlowLights(scene);
 const brush = new BrushPreview(scene);
 const weather = new WeatherFX(scene, center);
+/** the top of the ground (solid or liquid) in a column, -1 over the void */
+function groundAt(x: number, z: number): number {
+  const ix = Math.floor(x), iz = Math.floor(z);
+  if (ix < 0 || iz < 0 || ix >= 128 || iz >= 128) return -1;
+  for (let y = 63; y >= 0; y--) {
+    const m = chunks.matAt(ix, y, iz);
+    if (m !== M.AIR && T_STATE[m] !== State.GAS) return y + 1;
+  }
+  return -1;
+}
+const creatures = new Creatures(scene, groundAt);
 /** the latest season + weather from the worker */
 let climate = readClimate(undefined);
 const clock = new TickClock();
@@ -240,6 +252,7 @@ worker.onmessage = (ev: MessageEvent<ToMain>) => {
       if (!framedOnce) { frameIsland(); framedOnce = true; }
       ui.setSeed(seed);
       decor.set(msg.decor);
+      creatures.reset(biome, decor.spots(2));
       if (!started) {
         loadBar.style.width = '100%';
         loadLabel.textContent = 'Ready';
@@ -302,6 +315,7 @@ function handleEvent(e: { t: string; x: number; y: number; z: number; r?: number
     }
     rig.addShake(Math.min(1.6, (r / 4) * (120 / Math.max(40, d))));
     sound.boom(r, d);
+    creatures.scare(e.x, e.y, e.z, Math.min(2, r / 3));
   } else if (e.t === 'sizzle') {
     particles.sizzle(e.x, e.y, e.z);
     sound.sizzle();
@@ -313,11 +327,13 @@ function handleEvent(e: { t: string; x: number; y: number; z: number; r?: number
   } else if (e.t === 'firework') {
     particles.firework(e.x, e.y, e.z, e.c ?? 0xffd23f, e.r ?? 1);
     sound.firework(d);
+    creatures.scare(e.x, e.y, e.z, 0.6);
   } else if (e.t === 'launch') {
     sound.launch();
   } else if (e.t === 'thunder') {
     weather.lightning(e.x, e.y, e.z, rig.camera.position);
     sound.thunder(d);
+    creatures.scare(e.x, e.y, e.z, 1.5);
     rig.addShake(Math.min(0.5, 30 / Math.max(30, d)));
   }
 }
@@ -364,6 +380,7 @@ function resize() {
   rig.resize(innerWidth, innerHeight);
   const scale = (innerHeight * pixelRatio) / (2 * Math.tan(THREE.MathUtils.degToRad(rig.camera.fov / 2)));
   particles.uniforms.uScale.value = scale;
+  creatures.pointScale = scale;
 }
 window.addEventListener('resize', resize);
 resize();
@@ -445,6 +462,7 @@ function frame() {
   trees.setSeason(climate.yearT, biome);
   trees.update(dt, elapsed, bodies.treePose, climate.windX, climate.windZ);
   weather.update(dt, elapsed, rig.camera, rig.controls.target, climate, night, biome, lastTrees);
+  creatures.update(dt, elapsed, sky.dayFactor, climate, biome, lastTrees, weather.rainHere);
   decor.update(dt);
   mistFromDrops(dt, night);
   rocketTrails(dt, since);
@@ -588,6 +606,10 @@ function base64ToBytes(s: string): Uint8Array {
   climate(o: { weather?: number; season?: number; yearLength?: number }) { send({ t: 'climate', ...o }); },
   get climateState() { return climate; },
   get bolts() { return weather.bolts; },
+  get creatures() { return creatures.counts; },
+  /** where the flowers stand, as x, y, z triples */
+  get flowers() { return decor.spots(2); },
+  creatureSim: creatures,
   frameIsland,
   look(px: number, py: number, pz: number, tx: number, ty: number, tz: number) {
     rig.setView(px, py, pz, tx, ty, tz);

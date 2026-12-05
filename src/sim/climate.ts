@@ -161,6 +161,11 @@ export class Climate {
     }
   }
 
+  /** is rain falling right now? (seeds take it as water) */
+  raining(): boolean {
+    return this.intensity > 0.2 && (this.weather === WX_RAIN || this.weather === WX_STORM);
+  }
+
   save(): ClimateSave {
     return {
       yearT: this.yearT, yearLength: this.yearLength, applied: this.applied, seasonLock: this.seasonLock, forced: this.forced,

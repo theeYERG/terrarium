@@ -129,10 +129,10 @@ if (run('lava')) {
 
 // ── D: burn a tree (trees are low poly models with their own burn state) ──
 if (run('fire')) {
-  // trees: id, state, burn, onFire, x, y, z, kind, h, seed
+  // trees: id, state, burn, onFire, x, y, z, kind, h, seed, growth (11 floats each)
   const tree = await page.evaluate(() => {
     const t = window.__terrarium.trees;
-    for (let o = 0; o < t.length; o += 10) if (t[o + 1] === 0 && t[o + 7] === 0) return [t[o], t[o + 4], t[o + 5], t[o + 6], t[o + 8]];
+    for (let o = 0; o < t.length; o += 11) if (t[o + 1] === 0 && t[o + 7] === 0) return [t[o], t[o + 4], t[o + 5], t[o + 6], t[o + 8]];
     return [t[0], t[4], t[5], t[6], t[8]];
   });
   const [id, tx, ty, tz, th] = tree;
@@ -152,7 +152,7 @@ if (run('fire')) {
   await page.evaluate(() => { window.__terrarium.sky.time = 0.34; window.__terrarium.sky.running = true; });
   await wait(15000);
   await shot('fire-after');
-  const state = await page.evaluate((id) => { const t = window.__terrarium.trees; for (let o = 0; o < t.length; o += 10) if (t[o] === id) return [t[o + 1], t[o + 2]]; return [-1, 0]; }, id);
+  const state = await page.evaluate((id) => { const t = window.__terrarium.trees; for (let o = 0; o < t.length; o += 11) if (t[o] === id) return [t[o + 1], t[o + 2]]; return [-1, 0]; }, id);
   ok('heating a tree sets it on fire and it burns down', fire > 5 && state[1] > 0.6, `fire particles at peak ~${fire}, tree state ${state[0]} burnt ${(state[1] * 100).toFixed(0)}%`);
 }
 

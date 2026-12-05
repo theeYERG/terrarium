@@ -4,6 +4,7 @@
 // grass and leaves with the seasons and make the ground look wet in the rain.
 
 import * as THREE from 'three';
+import { TREE_STRIDE } from '../sim/protocol.ts';
 
 /** read by the terrain, tree and decoration shaders */
 export const seasonUniforms = {
@@ -525,12 +526,13 @@ export class WeatherFX {
     const spring = 1 - smooth(0.16, 0.22, y);
     const rate = biome === 0 ? autumn * 0.45 + spring * 0.3 : 0;
     if (rate > 0 && trees.length) {
-      this.leafAcc += dt * rate * (trees.length / 10) * (1 + Math.hypot(c.windX, c.windZ) * 0.15);
+      this.leafAcc += dt * rate * (trees.length / TREE_STRIDE) * (1 + Math.hypot(c.windX, c.windZ) * 0.15);
       while (this.leafAcc >= 1 && this.nLeaves < MAX_LEAVES) {
         this.leafAcc -= 1;
-        const o = Math.floor(Math.random() * (trees.length / 10)) * 10;
-        const kind = trees[o + 7], state = trees[o + 1], h = trees[o + 8], seed = trees[o + 9];
-        if ((kind !== 0 && kind !== 2) || state !== 0) continue;
+        const o = Math.floor(Math.random() * (trees.length / TREE_STRIDE)) * TREE_STRIDE;
+        const kind = trees[o + 7], state = trees[o + 1], seed = trees[o + 9], grown = trees[o + 10];
+        const h = trees[o + 8] * (0.18 + 0.82 * grown);
+        if ((kind !== 0 && kind !== 2) || state !== 0 || grown < 0.6) continue;
         const blossomTree = Math.floor(Math.abs(seed)) % 100 < 45;
         if (autumn < 0.1 && !blossomTree) continue;
         const k = this.nLeaves++;

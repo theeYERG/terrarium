@@ -127,7 +127,7 @@ if (want('biomes')) {
     // a close look at one of the island's trees
     const sig = [0, 4, 1, 5, 3][b % 5];
     let o = -1;
-    for (let k = 0; k < r.trees.length; k += 10) if (r.trees[k + 7] === sig) { o = k; break; }
+    for (let k = 0; k < r.trees.length; k += 11) if (r.trees[k + 7] === sig) { o = k; break; }
     if (o < 0 && r.trees.length >= 10) o = 0;
     const t = o >= 0 ? [r.trees[o + 4], r.trees[o + 5], r.trees[o + 6], r.trees[o + 8]] : null;
     if (t) {
@@ -135,9 +135,9 @@ if (want('biomes')) {
       await page.waitForTimeout(900);
       await page.screenshot({ path: `tests/out/v3-biome-${name}-tree.png` });
     }
-    const kinds = [...new Set(r.trees.filter((_, i) => i % 10 === 7))].sort().join(',');
+    const kinds = [...new Set(r.trees.filter((_, i) => i % 11 === 7))].sort().join(',');
     ok(`${name}: loads from the link, plants stay standing`, r.biome === b % 5 && r.url.includes(`biome=${name}`) && r.decor[0] > r.decor[1] * 0.8 && errors.length === 0,
-      `biome ${r.biome}, ${r.trees.length / 10} trees (kinds ${kinds}), decorations standing ${r.decor[0]} / ${r.decor[1]}${errors.length ? ', errors: ' + errors.slice(0, 2).join(' | ') : ''}`);
+      `biome ${r.biome}, ${r.trees.length / 11} trees (kinds ${kinds}), decorations standing ${r.decor[0]} / ${r.decor[1]}${errors.length ? ', errors: ' + errors.slice(0, 2).join(' | ') : ''}`);
     await ctx.close();
   }
   // the settings chips raise the same seed as a different biome
@@ -194,7 +194,7 @@ if (want('weather')) {
   await page.evaluate(() => window.__terrarium.climate({ weather: 0, season: 2 }));
   await wait(10000);
   const trees = await page.evaluate(() => window.__terrarium.trees);
-  const broadleaf = (t) => { for (let k = 0; k < t.length; k += 10) if ((t[k + 7] === 0 || t[k + 7] === 2) && t[k + 1] === 0) return [t[k + 4], t[k + 5], t[k + 6], t[k + 8]]; return null; };
+  const broadleaf = (t) => { for (let k = 0; k < t.length; k += 11) if ((t[k + 7] === 0 || t[k + 7] === 2) && t[k + 1] === 0) return [t[k + 4], t[k + 5], t[k + 6], t[k + 8]]; return null; };
   const tree = broadleaf(trees);
   if (tree) await page.evaluate(([x, y, z, h]) => H.look(x, y + h * 0.5, z, h * 3 + 12, Math.atan2(z - 64, x - 64), 0.3), tree);
   await wait(2500);
@@ -250,6 +250,72 @@ if (want('weather')) {
     ok('a sandstorm sweeps over the desert', d.c.weather === 5 && d.dust > 0.5 && errors.length === 0, `intensity ${d.c.intensity.toFixed(2)}, dust ${d.dust.toFixed(2)}`);
     await ctx.close();
   }
+}
+
+// ── life: birds, butterflies, fireflies and bats; seeds that sprout and grow ──
+if (want('life')) {
+  const { page, ctx, errors } = await open();
+  const wait = (ms) => page.waitForTimeout(ms);
+  await page.evaluate(() => { const T = window.__terrarium; T.climate({ weather: 0, season: 1 }); T.sky.running = false; T.sky.time = 0.4; T.frameIsland(); });
+  await wait(7000);
+  const day = await page.evaluate(() => window.__terrarium.creatures);
+  // a low view so the birds show against the sky
+  await page.evaluate(() => H.look(64, 50, 64, 95, 0.4, 0.06));
+  await wait(1500);
+  await page.screenshot({ path: 'tests/out/v3-life-birds.png' });
+  ok('birds circle the island by day, butterflies visit the flowers', day.birds >= 10 && day.butterflies > 0 && day.bats === 0 && day.fireflies === 0, JSON.stringify(day));
+
+  // butterflies up close, on a flower
+  // (wait until the first butterfly settles on a flower, then look at that flower)
+  const fl = await page.evaluate(async () => {
+    const fs = window.__terrarium.creatureSim.flies;
+    for (let k = 0; k < 40 && fs.length && fs[0].rest < 1.2; k++) await new Promise((r) => setTimeout(r, 250));
+    return fs.length ? [fs[0].tx, fs[0].ty, fs[0].tz] : null;
+  });
+  if (fl) {
+    await page.evaluate(([x, y, z]) => H.look(x, y + 0.5, z, 6, 0.9, 0.45), fl);
+    await wait(700);
+    await page.screenshot({ path: 'tests/out/v3-life-butterflies.png' });
+  }
+
+  // sow seeds on the meadow and watch them sprout and grow (at 4x speed)
+  const [sx, sy, sz] = await page.evaluate(() => H.flat(3));
+  const maxId = await page.evaluate(() => { const t = window.__terrarium.trees; let m = 0; for (let o = 0; o < t.length; o += 11) m = Math.max(m, t[o]); return m; });
+  const seeds0 = await page.evaluate(() => H.count(24));
+  for (const [dx, dz] of [[0, 0], [4, 0], [0, 4], [4, 4], [-3, 2]]) await page.evaluate(([x, y, z]) => H.apply('add', 24, x, y + 1, z, 1.2), [sx + dx, sy, sz + dz]);
+  await wait(600);
+  const seeds1 = await page.evaluate(() => H.count(24));
+  await page.evaluate(() => window.__terrarium.send({ t: 'speed', v: 4 }));
+  await page.evaluate(([x, y, z]) => H.look(x + 2, y + 1, z + 2, 20, 0.8, 0.45), [sx, sy, sz]);
+  const fresh = () => page.evaluate(([x, z, m]) => {
+    const t = window.__terrarium.trees, out = [];
+    for (let o = 0; o < t.length; o += 11) if (t[o] > m && Math.hypot(t[o + 4] - x, t[o + 6] - z) < 9) out.push(t[o + 10]);
+    return out;
+  }, [sx + 1, sz + 1, maxId]);
+  let young = [];
+  for (let k = 0; k < 45 && young.length < 2; k++) { await wait(1000); young = await fresh(); }
+  await wait(1200);
+  await page.screenshot({ path: 'tests/out/v3-life-saplings.png' });
+  await wait(16000);
+  await page.screenshot({ path: 'tests/out/v3-life-grown.png' });
+  const later = await fresh();
+  await page.evaluate(() => window.__terrarium.send({ t: 'speed', v: 1 }));
+  ok('sown seeds sprout into saplings that grow up', seeds1 > seeds0 && young.length >= 2 && later.filter((g) => g > 0.6).length >= 2,
+    'seed cells ' + seeds0 + ' -> ' + seeds1 + ', ' + young.length + ' sprouted, sizes later ' + later.map((g) => g.toFixed(2)).join(' '));
+
+  // a warm summer night: fireflies over the grass, bats around the tallest trees
+  await page.evaluate(() => { window.__terrarium.sky.time = 0.02; });
+  await wait(9000);
+  const night = await page.evaluate(() => window.__terrarium.creatures);
+  const trees = await page.evaluate(() => window.__terrarium.trees);
+  let tree = null;
+  for (let k = 0; k < trees.length; k += 11) if ((trees[k + 7] === 0 || trees[k + 7] === 2) && trees[k + 1] === 0 && trees[k + 10] >= 1) { tree = [trees[k + 4], trees[k + 5], trees[k + 6]]; break; }
+  if (tree) await page.evaluate(([x, y, z]) => H.look(x, y + 2, z, 24, 2.0, 0.25), tree);
+  await wait(2500);
+  await page.screenshot({ path: 'tests/out/v3-life-night.png' });
+  ok('on a warm summer night fireflies glow and bats come out', night.fireflies > 0 && night.bats > 0 && night.birds === 0, JSON.stringify(night));
+  ok('no page errors with the animals about', errors.length === 0, errors.slice(0, 3).join(' | ') || 'none');
+  await ctx.close();
 }
 
 await browser.close();

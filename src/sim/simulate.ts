@@ -17,7 +17,7 @@ import {
 } from './materials.ts';
 import { KIND_GRAIN, KIND_ROCK, Physics } from './physics.ts';
 import { Structure } from './structure.ts';
-import { Trees } from './trees.ts';
+import { sproutHeight, sproutKind, Trees } from './trees.ts';
 import { F_BURNING, F_SETTLED, F_SOURCE, F_TRICKLE, SOLID_FILL, World } from './world.ts';
 
 const H4X = [1, -1, 0, 0];
@@ -617,10 +617,11 @@ export class Simulator {
     for (let s = 0; s < count; s++) {
       const i = rng.u32() % VOLUME;
       const m = mat[i];
-      if (m !== M.DIRT && m !== M.GRASS && m !== M.MUD && m !== M.ASH && m !== M.CRYSTAL) continue;
+      if (m !== M.DIRT && m !== M.GRASS && m !== M.MUD && m !== M.ASH && m !== M.CRYSTAL && m !== M.SEED) continue;
       const x = i & 127, z = (i >> 7) & 127, y = i >> 14;
       if (m === M.ASH) { this.ashTick(i, x, y, z); continue; }
       if (m === M.CRYSTAL) { this.crystalTick(i, x, y, z); continue; }
+      if (m === M.SEED) { this.seedTick(i, x, y, z); continue; }
       if (m === M.MUD) {
         let wet = false;
         for (let k = 0; k < 6; k++) { const n = nb(i, x, y, z, k); if (n >= 0 && mat[n] === M.WATER) wet = true; }
@@ -630,8 +631,8 @@ export class Simulator {
       const above = y < SY - 1 ? i + LAYER : -1;
       const am = above >= 0 ? mat[above] : M.AIR;
       if (m === M.GRASS) {
-        // (grass just sleeps under snow, it doesn't die)
-        if (above >= 0 && am !== M.SNOW && T_STATE[am] !== State.EMPTY && T_STATE[am] !== State.GAS && w.fill[above] >= SOLID_FILL) w.set(i, M.DIRT, undefined, 0, 0, w.fill[i]);
+        // (grass just sleeps under snow, and seeds lying on it don't smother it)
+        if (above >= 0 && am !== M.SNOW && am !== M.SEED && T_STATE[am] !== State.EMPTY && T_STATE[am] !== State.GAS && w.fill[above] >= SOLID_FILL) w.set(i, M.DIRT, undefined, 0, 0, w.fill[i]);
         continue;
       }
       if (am !== M.AIR || w.fill[i] < 150) continue;
@@ -660,6 +661,30 @@ export class Simulator {
     const nf = w.fill[i] - 40;
     if (nf < 14) w.set(i, M.AIR); else w.setFill(i, nf);
     if (bm === M.DIRT && w.fill[below] >= 150 && this.isLit(x, y - 1, z)) w.set(below, M.GRASS, undefined, 0, 0, w.fill[below]);
+  }
+
+  /** Seeds on soil sprout into saplings when they get light, warmth and a little water. */
+  private seedTick(i: number, x: number, y: number, z: number) {
+    const w = this.w, rng = w.rng;
+    if (y < 1 || y >= SY - 1 || rng.next() > 0.6) return;
+    const below = i - LAYER;
+    const kind = sproutKind(w.biome, w.mat[below], rng.next());
+    if (kind < 0 || w.fill[below] < 150 || w.mat[i + LAYER] !== M.AIR || !this.isLit(x, y, z)) return;
+    if (w.temp[i] < 4 || w.temp[i] > 42) return;
+    const damp = w.mat[below] === M.GRASS || w.mat[below] === M.MUD || this.climate.raining() || this.nearWater(x, y, z, 5);
+    if (!damp) return;
+    if (this.trees.crowded(x + 0.5, z + 0.5, 2.6)) {
+      // no room for another tree here: the seed rots into the soil
+      if (rng.next() < 0.35) {
+        w.set(i, M.AIR);
+        if (w.mat[below] === M.DIRT) w.set(below, M.GRASS, undefined, 0, 0, w.fill[below]);
+      }
+      return;
+    }
+    w.set(i, M.AIR);
+    const base = y - 1 + w.fill[below] / 255 - 0.15;
+    this.trees.plant(x + 0.5, base, z + 0.5, kind, sproutHeight(kind, rng.next()), rng.u32() % 1000000);
+    w.event({ t: 'puff', x: x + 0.5, y: y + 0.3, z: z + 0.5, c: 0x9be07a });
   }
 
   /** Crystals grow slowly where it's dark and damp (caves near water). */
